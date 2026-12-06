@@ -1,5 +1,10 @@
 # Bitfrost – progress log
 
+> **Rule for all commits from v0.10.0 on:** every commit goes to the public `master` of
+> https://github.com/MrRolid/Bitfrost. English only (code, comments, docs, commit messages).
+> Author and committer: Martin Vorel <martin@vorel.eu>. No Co-Authored-By or any other
+> co-author or tool attribution.
+
 Current milestone: **v0.10.0 – first public release** (2026-12-06). The rc9 code, tested on
 real hardware, released publicly; the private development history (all rc tags) is archived in
 a separate private repository.
@@ -1735,7 +1740,21 @@ traffic and has no address or only a quiet management address. "This host" must 
       links to the v0.10.0 assets.
 - [x] Release workflow: a tag with "-" is a pre-release, any other tag a normal release marked
       latest. CI no longer downloads the rc2 zip (the rc releases are gone).
-- [x] History squashed into one commit; all rc releases and tags deleted from the public repository.
+- [x] Archive: private `MrRolid/Bitfrost-archive` with the full history (`git push --mirror`:
+      42 commits, master and 22 tags, every ref identical to the original).
+- [x] History squashed into one commit (b4779a1); all 22 releases and all tags deleted. GitHub
+      kept the force-pushed commits reachable by SHA, so the repository was deleted and
+      recreated with the single commit (old SHAs now return 422). gitleaks on the new history:
+      clean.
+- [x] Public since 2026-12-06: description, topics, issues on, wiki and projects off.
+- [x] Release run 47654613310 (tag v0.10.0): normal release "Bitfrost 0.10.0", latest, notes
+      from CHANGELOG – linux-x86_64 (28,142,872 B), windows-x86_64.zip (33,365,057 B), AppImage
+      (17,492,472 B), rpm (14,829,939 B), deb (13,875,020 B).
+- [x] Checked anonymously (curl without a token): repo page, all seven README images, release
+      page, `releases/latest` → v0.10.0, every asset and every README download link (HTTP 200);
+      the binary says `bitfrost 0.10.0 beta`.
+- [x] CI 47654587419 (master) and 47654613226 (tag) on b4779a1: rustfmt, clippy + tests (Linux),
+      check (Windows), smoke test (Windows, no GPU), cargo-deny – all success.
 
 ## rc9 – Yggdrasil black screen, direct on-link edges, Watcher warm-up – done (v0.10.0-rc9)
 
