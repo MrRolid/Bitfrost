@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Bitfrost
+GenericName=Network Traffic Visualiser
+Comment=Live matrix-style visualisation of network and disk traffic
+Exec=bitfrost
+Icon=bitfrost
+Terminal=false
+Categories=Network;Monitor;
+Keywords=network;traffic;packets;capture;pcap;visualisation;matrix;
+Actions=Live;
+
+[Desktop Action Live]
+Name=Live Capture
+Exec=bitfrost run

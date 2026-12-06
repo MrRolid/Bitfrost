@@ -1,0 +1,24 @@
+[package]
+name = "bitfrost-core"
+description = "Bitfrost core: event types, L2-L4 parser, flow table, payload classification, palette, counters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+aes.workspace = true
+aes-gcm.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+getrandom = "0.4.3"
+# The bundled IP-to-ASN snapshot is zlib-compressed (asn.rs).
+flate2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

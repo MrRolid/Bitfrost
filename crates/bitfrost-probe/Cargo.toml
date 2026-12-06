@@ -1,0 +1,23 @@
+[package]
+name = "bitfrost-probe"
+description = "Bitfrost probe: event sources (synthetic demo, pcap/pcapng replay, AF_PACKET TPACKET_V3 capture)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+bitfrost-core.workspace = true
+rtrb.workspace = true
+log.workspace = true
+anyhow.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

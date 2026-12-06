@@ -1,0 +1,22 @@
+# cargo-about configuration: generates THIRD_PARTY_LICENSES.
+# Regenerate with `packaging/third-party-licenses.sh` (runs cargo about and
+# appends the bundled fonts and the OUI excerpt).
+accepted = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+# Our own workspace crates are covered by LICENSE.
+ignore-build-dependencies = false
+ignore-dev-dependencies = true
+private = { ignore = true }

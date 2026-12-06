@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/bitfrost-core",
+    "crates/bitfrost-probe",
+    "crates/bitfrost-ebpf",
+    "crates/bitfrost-proto",
+    "crates/bitfrost-view",
+    "crates/bitfrost-audio",
+    "crates/bitfrost",
+]
+
+[workspace.package]
+version = "0.10.0"
+edition = "2024"
+license = "GPL-3.0-only"
+authors = ["Martin Vorel <martin@vorel.eu>"]
+repository = "https://github.com/MrRolid/Bitfrost"
+homepage = "https://github.com/MrRolid/Bitfrost"
+# Distributed as binaries (GitHub releases), not published to crates.io.
+publish = false
+rust-version = "1.88"
+
+[workspace.dependencies]
+bitfrost-core = { path = "crates/bitfrost-core" }
+bitfrost-probe = { path = "crates/bitfrost-probe" }
+bitfrost-view = { path = "crates/bitfrost-view" }
+bitfrost-audio = { path = "crates/bitfrost-audio", default-features = false }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+rtrb = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
+wgpu = { version = "30", features = ["counters"] }
+winit = "0.30"
+pollster = "1"
+fontdue = "0.9"
+png = "0.18"
+glam = { version = "0.34", features = ["bytemuck"] }
+libc = "0.2"
+proptest = { version = "1", default-features = false, features = ["std"] }
+flate2 = "1"
+aes = "0.8"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
+hkdf = "0.12"
+sha2 = "0.10"
+cpal = "0.18"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2

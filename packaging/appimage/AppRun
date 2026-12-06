@@ -1,0 +1,5 @@
+#!/bin/sh
+# Bitfrost AppImage entry point. Without arguments (double-click from a file
+# manager) the program shows its launcher menu; arguments are passed on.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/bitfrost" "$@"

@@ -1,0 +1,207 @@
+name: Release
+
+# Builds the release assets and publishes them as a GitHub release.
+#   push a tag `v0.10.0`      -> release "Bitfrost 0.10.0"
+#   push a tag `v0.11.0-rc1`  -> pre-release "Bitfrost 0.11.0-rc1" (any tag with "-")
+#   or run manually with the tag (it must exist).
+# Assets (<version> = tag without the leading "v"):
+#   bitfrost-<version>-linux-x86_64          bare executable
+#   bitfrost_<version>_amd64.deb             Debian/Ubuntu
+#   bitfrost-<version>.x86_64.rpm            Fedora/RHEL/openSUSE
+#   Bitfrost-<version>-x86_64.AppImage       any distribution (no live capture)
+#   bitfrost-<version>-windows-x86_64.zip    Windows (demo, replay, no live capture)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and release, e.g. v0.10.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  meta:
+    name: version
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      pkg_version: ${{ steps.v.outputs.pkg_version }}
+    steps:
+      - id: v
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "::error::tag '$tag' does not look like v<version>"; exit 1 ;;
+          esac
+          version="${tag#v}"
+          # Debian and RPM sort "~" before anything, so 0.10.0~rc1 < 0.10.0.
+          pkg_version="$(printf '%s' "$version" | sed 's/-/~/')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pkg_version=$pkg_version" >> "$GITHUB_OUTPUT"
+          echo "tag $tag, version $version, package version $pkg_version"
+
+  linux:
+    name: Linux x86_64 (binary, deb, rpm, AppImage)
+    needs: meta
+    runs-on: ubuntu-24.04
+    # Build against glibc 2.31 (Ubuntu 20.04) so the binary runs on Debian 11+,
+    # Ubuntu 20.04+, RHEL/Rocky/Alma 9+, Fedora, openSUSE Leap 15.3+ ...
+    container: ubuntu:20.04
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      PKG_VERSION: ${{ needs.meta.outputs.pkg_version }}
+      DEBIAN_FRONTEND: noninteractive
+      # The GLIBC_ symbol versions the binary may require at most.
+      MAX_GLIBC: "2.31"
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config libasound2-dev \
+            dpkg-dev binutils file
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-linux
+      - name: Check the crate version
+        run: |
+          crate="$(cargo pkgid -p bitfrost | sed 's/.*[#@]//')"
+          echo "Cargo version $crate, release $VERSION"
+          if [ "${VERSION%%-*}" != "${crate%%-*}" ]; then
+            echo "::warning::workspace version $crate does not match the tag $VERSION (bitfrost --version will say $crate)"
+          fi
+      - name: Build
+        run: cargo build --release --locked -p bitfrost
+      - name: Minimum glibc
+        run: |
+          bin=target/release/bitfrost
+          objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV > glibc.txt
+          need="$(tail -n1 glibc.txt | sed 's/GLIBC_//')"
+          echo "Required glibc symbol versions:"; tr '\n' ' ' < glibc.txt; echo
+          echo "Minimum glibc: $need"
+          echo "Minimum glibc: **$need** (built on Ubuntu 20.04)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(printf '%s\n%s\n' "$need" "$MAX_GLIBC" | sort -V | tail -n1)" != "$MAX_GLIBC" ]; then
+            echo "::error::binary needs glibc $need, more than $MAX_GLIBC"
+            exit 1
+          fi
+          echo "Dynamic libraries:"; objdump -p "$bin" | grep NEEDED
+      - name: Strip
+        run: strip target/release/bitfrost
+      - name: Install packaging tools
+        run: cargo install --locked cargo-deb cargo-generate-rpm
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/bitfrost "dist/bitfrost-$VERSION-linux-x86_64"
+          chmod 755 "dist/bitfrost-$VERSION-linux-x86_64"
+          cargo deb -p bitfrost --no-build --no-strip \
+            --deb-version "$PKG_VERSION" \
+            -o "dist/bitfrost_${VERSION}_amd64.deb"
+          cargo generate-rpm -p crates/bitfrost \
+            -s "version = \"$PKG_VERSION\"" \
+            -o "dist/bitfrost-$VERSION.x86_64.rpm"
+          packaging/appimage/build-appimage.sh target/release/bitfrost "$VERSION" dist
+      - name: Inspect packages
+        run: |
+          ls -l dist
+          dpkg-deb -I "dist/bitfrost_${VERSION}_amd64.deb"
+          dpkg-deb -c "dist/bitfrost_${VERSION}_amd64.deb"
+          "dist/bitfrost-$VERSION-linux-x86_64" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64 (zip)
+    needs: meta
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows
+      - name: Build
+        run: cargo build --release --locked -p bitfrost
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "bitfrost-$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Path "stage/$name" | Out-Null
+          Copy-Item target/release/bitfrost.exe, target/release/bitfrost-console.exe "stage/$name/"
+          Copy-Item LICENSE, THIRD_PARTY_LICENSES "stage/$name/"
+          Copy-Item packaging/windows/README.txt "stage/$name/README.txt"
+          Copy-Item config/bitfrost.example.toml "stage/$name/"
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Compress-Archive -Path "stage/$name" -DestinationPath "dist/$name.zip"
+          & "stage/$name/bitfrost-console.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "bitfrost-console --version failed" }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [meta, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create or update the release
+        run: |
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            case "$VERSION" in
+              *-*) kind="--prerelease"; what="pre-release" ;;
+              *) kind="--latest"; what="release" ;;
+            esac
+            gh release create "$TAG" dist/* \
+              --verify-tag "$kind" \
+              --title "Bitfrost $VERSION" \
+              --notes "Bitfrost $VERSION ($what).
+
+          - \`bitfrost_${VERSION}_amd64.deb\` / \`bitfrost-${VERSION}.x86_64.rpm\`: install with your package manager; live capture works for ordinary users (the package runs setcap).
+          - \`bitfrost-${VERSION}-linux-x86_64\`: bare binary; for live capture run \`sudo setcap cap_net_raw,cap_net_admin+ep ./bitfrost-${VERSION}-linux-x86_64\` once.
+          - \`Bitfrost-${VERSION}-x86_64.AppImage\`: demo and pcap replay; an AppImage cannot carry the capture capabilities.
+          - \`bitfrost-${VERSION}-windows-x86_64.zip\`: demo and pcap replay (double-click bitfrost.exe for the demo; \`bitfrost-console.exe diag\` checks the GPU); live capture is Linux-only for now.
+
+          Linux builds need glibc 2.31 or newer and ALSA (libasound.so.2)."
+          fi

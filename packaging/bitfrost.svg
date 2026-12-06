@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bitfrost application icon: a rainbow bridge over falling glyph rain.
+     Original artwork, part of Bitfrost, GPL-3.0-only. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="44" ry="44" fill="#03100a"/>
+  <!-- glyph rain: each column fades in towards its bright head -->
+  <rect x="40" y="120" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.36"/>
+  <rect x="40" y="136" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.57"/>
+  <rect x="40" y="152" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.79"/>
+  <rect x="40" y="168" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="40" y="184" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <rect x="72" y="104" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.29"/>
+  <rect x="72" y="120" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.43"/>
+  <rect x="72" y="136" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.57"/>
+  <rect x="72" y="152" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.72"/>
+  <rect x="72" y="168" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.86"/>
+  <rect x="72" y="184" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="72" y="200" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <rect x="104" y="128" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.43"/>
+  <rect x="104" y="144" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.72"/>
+  <rect x="104" y="160" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="104" y="176" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <rect x="136" y="112" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.29"/>
+  <rect x="136" y="128" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.43"/>
+  <rect x="136" y="144" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.57"/>
+  <rect x="136" y="160" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.72"/>
+  <rect x="136" y="176" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.86"/>
+  <rect x="136" y="192" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="136" y="208" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <rect x="168" y="120" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.36"/>
+  <rect x="168" y="136" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.57"/>
+  <rect x="168" y="152" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.79"/>
+  <rect x="168" y="168" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="168" y="184" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <rect x="200" y="104" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.43"/>
+  <rect x="200" y="120" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="0.72"/>
+  <rect x="200" y="136" width="14" height="10" rx="2" fill="#39ff88" fill-opacity="1.00"/>
+  <rect x="200" y="152" width="14" height="10" rx="2" fill="#d8ffe8"/>
+  <!-- the bridge: a rainbow arc -->
+  <path d="M 36 112 C 36 67.8 77.2 32 128 32 C 178.8 32 220 67.8 220 112" fill="none" stroke="#ff4d6d" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 46 112 C 46 73.3 82.7 42 128 42 C 173.3 42 210 73.3 210 112" fill="none" stroke="#ffb347" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 56 112 C 56 78.9 88.2 52 128 52 C 167.8 52 200 78.9 200 112" fill="none" stroke="#ffe66d" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 66 112 C 66 84.4 93.8 62 128 62 C 162.2 62 190 84.4 190 112" fill="none" stroke="#39ff88" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 76 112 C 76 89.9 99.3 72 128 72 C 156.7 72 180 89.9 180 112" fill="none" stroke="#38c8ff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M 86 112 C 86 95.4 104.8 82 128 82 C 151.2 82 170 95.4 170 112" fill="none" stroke="#9b6bff" stroke-width="9" stroke-linecap="round"/>
+</svg>

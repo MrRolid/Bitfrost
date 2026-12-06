@@ -1,0 +1,123 @@
+[general]
+language = "en"           # en | cs | ja | de | zh-CN | es (F2 switches)
+autopilot = false
+profile = "auto"          # auto | full | lite
+
+[view]
+# Quality preset: "auto" picks one from the GPU time measured at start and
+# steps down one level when the frame rate stays below 30 fps (the HUD says
+# so); low | medium | high | ultra fix it. Higher presets show more of the
+# real data (lower sampling ratios, longer history) and render sharper.
+quality = "auto"
+
+[privacy]
+level = "office"          # lab | office | stealth | promo (P cycles)
+promo_ip = "partial"      # partial: keep the first two octets | full: replace the whole address
+promo_domains = "keep"    # keep | fake (public domains in SNI / DNS)
+
+# Capture mode (rc7). "auto" (default) switches to mirror mode when the
+# interface has no address, or when less than mirror_share of the packets of
+# the first 30 s (and of every later 30 s) involve its own addresses – a
+# switch mirror / SPAN port that only sees other hosts' traffic. In mirror
+# mode there is no "this host": the scenes centre on the gateway inferred
+# from the traffic. "host" and "mirror" fix the mode (--mode overrides).
+[capture]
+mode = "auto"             # auto | host | mirror
+mirror_share = 0.02       # 2 %
+# gateway = "192.168.1.1"           # or a MAC; a list for several (--gateway)
+# local_nets = ["192.168.0.0/16"]   # exactly these are LAN (--local-net)
+
+[[source]]
+id = "lan"
+kind = "net"
+iface = "enp3s0"
+promisc = false
+
+[[source]]
+id = "wifi"
+kind = "net"
+iface = "wlp2s0"
+
+[[source]]
+id = "nvme"
+kind = "disk"
+device = "nvme0n1"
+
+[[source]]
+id = "srv"
+kind = "remote"
+connect = "10.0.0.5:7700"
+token_file = "~/.config/bitfrost/token"
+
+# Panels (key G cycles the presets, Tab the active panel, Z zooms it,
+# S changes its source, 1-8 its scene). Edited while Bitfrost runs, this
+# section is reloaded within a second; an invalid edit keeps the old layout.
+# preset: "1", "2", "1+2", "2x2", "3x3"
+# scene:  "rain", "waterfall", "trigram", "planetarium", "collider", "yggdrasil",
+#         "flocks", "topology" (skyline, tunnel, bytemap come later)
+# source: a [[source]] id, a source name, or "all"
+[layout]
+preset = "2x2"
+panes = [
+  { source = "lan",  scene = "rain" },
+  { source = "lan",  scene = "waterfall" },
+  { source = "wifi", scene = "trigram" },
+  { source = "all",  scene = "rain" },
+]
+
+[audio]
+# Sound is on by default; false (or --mute) starts muted, M toggles.
+enabled = true
+volume = 0.5
+scale = "minor_pentatonic"
+bpm = 112
+# Sound scheme: "ambient" (pad and chords that follow the traffic mix and
+# phase, brightness from throughput, LAN left / Internet right), "retro"
+# (short beeps and clicks), "minimal" (only anomalies and returns), "off".
+scheme = "ambient"
+
+# The Watcher: passive anomaly detectors (SPEC 2.7). It never sends or
+# blocks anything. During the first learn_seconds it learns the network
+# (devices, gateway, DHCP server, IPv6 routers, DNS resolvers); whatever is
+# set here is trusted from the start. All keys are optional.
+[watch]
+# Detectors to switch off: port-scan, new-device, arp-spoof, rogue-dhcp,
+# rogue-ra, llmnr-poison, mac-flood, syn-flood, rst-storm, foreign-dns
+disable = []
+learn_seconds = 120
+# Devices that never count as new (aa:bb:cc:dd:ee:ff or aa-bb-...).
+known_macs = ["00:11:32:00:00:01"]
+# Live capture remembers every device it sees, per interface, in
+# ~/.local/state/bitfrost/devices-<iface>.tsv ($XDG_STATE_HOME/bitfrost);
+# a device seen in any earlier run is never new. Delete a line (or the file)
+# to forget a device. Demo and replay never read or write it.
+remember_devices = true
+gateway = "192.168.1.1"
+dhcp_servers = ["192.168.1.1"]
+ipv6_routers = []          # link-local addresses, e.g. "fe80::1"
+resolvers = ["192.168.1.1"]
+scan_ports = 16            # distinct ports of one target ...
+scan_window_seconds = 5    # ... within this window = a port scan
+arp_quiet_seconds = 300    # an address silent this long may move to a new MAC
+mac_flood_rate = 50        # new MACs per second
+syn_flood_rate = 200       # half-open SYNs per second and target
+rst_storm_rate = 200       # RSTs per second and target
+flood_factor = 10.0        # rates must also be this many times the baseline
+llmnr_names = 3            # names one host may answer per minute
+
+# Returns: a known device (learned, remembered or in known_macs) that sends
+# again after a long silence gives an orange notice, e.g. "Phone is back
+# after 2 h 14 min" – a known MAC reappearing after an absence is security
+# relevant (a cloned MAC, a device back from outside the network).
+[watch.return]
+enabled = true
+absent_after = "2h"        # "90m", "1h30m", "45s" or seconds
+watch = []                 # MACs or names; empty = every known device
+
+# Names of devices, by MAC. They replace the vendor in labels, the info
+# card, the anomaly panel and `bitfrost watch`. In the window, press N in the
+# info card of a LAN device to name it (live capture saves that name in the
+# known-devices file). Promo shows fake names, stealth hides them.
+[devices]
+"02:00:00:00:00:01" = "Living room TV"
+"02:00:00:00:00:02" = "Kids tablet"

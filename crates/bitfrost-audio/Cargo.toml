@@ -1,0 +1,29 @@
+[package]
+name = "bitfrost-audio"
+description = "Bitfrost sonification: small synthesizer, musical mapping, audio output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[features]
+default = ["device"]
+# Real-time output through cpal (ALSA on Linux, WASAPI on Windows). Without
+# it the synthesizer still renders offline (`audio-render`).
+device = ["dep:cpal"]
+
+[dependencies]
+bitfrost-core.workspace = true
+bitfrost-probe.workspace = true
+anyhow.workspace = true
+rtrb.workspace = true
+log.workspace = true
+cpal = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+bytemuck.workspace = true

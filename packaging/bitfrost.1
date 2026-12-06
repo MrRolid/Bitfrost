@@ -1,0 +1,372 @@
+.\" Man page for Bitfrost. Licence: GPL-3.0-only (see LICENSE).
+.TH BITFROST 1 "2026" "Bitfrost" "User Commands"
+.SH NAME
+bitfrost \- live matrix-style visualisation of network and disk traffic
+.SH SYNOPSIS
+.B bitfrost
+.PP
+.B bitfrost
+.I command
+.RI [ options ]
+.PP
+.B bitfrost run
+.RI [ display\ options ]
+.RB [ \-i
+.IR iface ]...
+.RB [ \-\-snaplen
+.IR n ]
+.RB [ \-\-promisc ]
+.br
+.B bitfrost demo
+.RI [ display\ options ]
+.br
+.B bitfrost replay
+.RI [ display\ options ]
+.RB [ \-\-speed
+.IR x ]
+.RB [ \-\-loop ]
+.I file
+.br
+.B bitfrost watch
+.RI [ capture\ options ]
+.RB [ \-\-json ]
+.br
+.B bitfrost snapshot
+.RI [ options ]
+.br
+.B bitfrost gen\-pcap
+.RI [ options ]
+.br
+.B bitfrost bench
+.RB [ \-\-passes
+.IR n ]
+.I file
+.br
+.B bitfrost audio\-render
+.RI [ options ]
+.br
+.B bitfrost list
+.br
+.B bitfrost diag
+.SH DESCRIPTION
+.B Bitfrost
+captures packets (AF_PACKET, TPACKET_V3) and disk activity, classifies every
+flow (plain text, TLS, QUIC, VPN, media, high entropy, disk read/write, ...)
+and renders the result in real time with the GPU as falling glyph rain and
+other scenes (waterfall, trigram cube, planetarium, collider, Yggdrasil,
+flocks, topology map). Traffic is also turned into music.
+.PP
+Nothing is shown that did not happen: every glyph, shape and sound comes from
+an observed packet or disk event. Anomaly detectors (port scans, new devices,
+DNS tunnelling and others) mark suspicious activity with its evidence.
+.PP
+The
+.B demo
+and
+.B replay
+commands need no privileges. Live capture
+.RB ( run ,
+.BR watch )
+needs the capabilities
+.B CAP_NET_RAW
+(and
+.B CAP_NET_ADMIN
+for
+.BR \-\-promisc );
+see
+.B PERMISSIONS
+below.
+.PP
+Without a command
+.B bitfrost
+opens the launcher menu (start the demo, live capture or a pcap replay;
+Settings, the known Devices, About), with the chosen mode running dimmed
+behind it; the menu is the first frame shown. Only Settings \(-> start
+mode can make it start the demo or live capture directly instead. F10 or
+Esc opens the menu again while running.
+.PP
+On a live capture \(lqthis host\(rq is every address of the capture
+interface as the operating system reports it, and the gateway is the next
+hop of its default route; traffic never decides it. A pcap replay of a host
+capture and the demo infer it from the flows and label it as inferred.
+.PP
+On a switch mirror (SPAN) port the interface sees only other hosts' traffic.
+In mirror mode there is no \(lqthis host\(rq: the centre of the scenes is
+the gateway inferred from the traffic (the MAC behind which most off-subnet
+addresses are reached, confirmed by DHCP and ARP), and the local networks
+come from private ranges, ARP and DHCP. The default capture mode
+.B auto
+switches to mirror mode when the interface has no address or its addresses
+are in under 2 % of the packets of a 30\(ens window; the HUD and
+.B bitfrost diag
+show the mode and why.
+.SH COMMANDS
+.TP
+.B run
+All in one process: live capture from one or more interfaces and display.
+.TP
+.B demo
+Synthetic traffic generator covering all traffic classes, displayed in a
+window. No network access and no privileges are needed.
+.TP
+.BI replay " file"
+Replay a pcap or pcapng capture through the real classifier into a window.
+.TP
+.B watch
+Headless anomaly watcher: captures like
+.B run
+(same capture options) without a window and prints every anomaly with its
+evidence to standard output, a per-detector summary every 10 minutes and on
+exit.
+.B \-\-json
+prints one JSON object per line instead of text.
+.TP
+.B snapshot
+Offscreen render of N frames to a PNG file (no window); data from the
+synthetic generator
+.RB ( \-\-demo ,
+default) or a capture
+.RB ( \-\-replay
+.IR file ).
+.TP
+.B gen\-pcap
+Write a synthetic pcap with all traffic classes and no real data.
+.TP
+.BI bench " file"
+Benchmark the classifier on a capture (packets per second, ns per packet,
+median, p99).
+.TP
+.B audio\-render
+Render the sonification offline to a WAV file (16 bit, 48 kHz, stereo) with
+the same synthesizer as the live sound.
+.TP
+.B list
+List network interfaces, disks and WiFi adapters.
+.TP
+.B diag
+Print version, OS, log and config paths, every GPU adapter with backend,
+driver, features and limits, which one would be chosen and why, this
+host's addresses and gateway from the system, the sound devices and a check of the built\-in files. Exits non\-zero on a problem.
+.TP
+.BR probe ", " view
+Split probe and viewer (planned; not implemented yet).
+.SH DISPLAY OPTIONS
+Accepted by
+.BR run ,
+.BR demo ,
+.B replay
+and
+.BR snapshot .
+.TP
+.BI \-\-privacy " level"
+Privacy level:
+.BR lab ,
+.BR office ,
+.BR stealth ,
+.B promo
+(0\(en3 also accepted). Default from the config file, else
+.BR office .
+.TP
+.BI \-\-lang " lang"
+UI language:
+.BR en ,
+.BR cs ,
+.BR ja ,
+.BR de ,
+.BR zh\-CN ,
+.BR es .
+.TP
+.BI \-\-layout " layout"
+Panel layout:
+.BR 1 ,
+.BR 2 ,
+.BR 1+2 ,
+.BR 2x2 ,
+.BR 3x3 .
+.TP
+.BI \-\-scene " scene"
+Scene of the first panel:
+.BR rain ,
+.BR waterfall ,
+.BR trigram ,
+.BR planetarium ,
+.BR collider ,
+.BR yggdrasil ,
+.BR flocks ,
+.BR topology .
+.TP
+.BR \-\-legend ", " \-\-help\-overlay
+Start with the legend (L) or the key help (? / F1) open.
+.TP
+.BR \-\-no\-hud ", " \-\-overlay
+Hide the HUD; show the performance overlay (F3).
+.TP
+.BR \-\-no\-bloom ", " \-\-no\-trails ", " \-\-no\-scanlines ", " \-\-crt
+Post-processing switches.
+.TP
+.BI \-\-quality " preset"
+Quality preset:
+.B auto
+(the window's default: chosen from the GPU time measured at start, one step
+down when the frame rate stays below 30 fps),
+.BR low ,
+.BR medium ,
+.BR high ,
+.BR ultra .
+Higher presets show more of the real data and render sharper.
+.TP
+.BR \-\-fullscreen ", " \-\-monitor " \fIn\fR"
+Start in fullscreen, optionally on monitor
+.IR n .
+.TP
+.BI \-\-config " file"
+Configuration file (default
+.IR ~/.config/bitfrost/bitfrost.toml
+if it exists).
+.TP
+.BR \-\-mute ", " \-\-volume " \fIv\fR, " \-\-scale " \fIs\fR, " \-\-bpm " \fIn\fR"
+Sound: start muted, volume 0\(en1, scale
+.RB ( minor_pentatonic ,
+.BR dorian ,
+.BR phrygian ),
+tempo.
+.TP
+.BI \-\-sound\-scheme " scheme"
+Sound scheme:
+.B ambient
+(default),
+.B retro
+(short beeps and clicks),
+.B minimal
+(only anomalies and returning devices),
+.BR off .
+.TP
+.BR \-\-seed " \fIn\fR, " \-\-intensity " \fIx\fR, " \-\-traffic " \fI0..3\fR, " \-\-scan ", " \-\-profile " \fIhome\fR|\fIoffice\fR"
+Synthetic generator settings (demo data).
+.SH CAPTURE OPTIONS
+Accepted by
+.B run
+and
+.BR watch .
+.TP
+.BI \-i " iface\fR, " \-\-iface " iface"
+Interface to capture on; repeat for more sources. Default: the interface of
+the default route.
+.TP
+.BI \-\-snaplen " n"
+Bytes read from each packet (default 512).
+.TP
+.B \-\-promisc
+Promiscuous mode (requires CAP_NET_ADMIN); needed on a mirror port.
+.TP
+.BI \-\-mode " auto\fR|\fPhost\fR|\fPmirror"
+Capture mode (default
+.BR auto ;
+also
+.B [capture] mode
+in the configuration).
+.B \-\-mode ,
+.B \-\-gateway
+and
+.B \-\-local\-net
+are also accepted by
+.B replay
+and
+.BR "snapshot \-\-replay" .
+.TP
+.BI \-\-gateway " ip\fR|\fPmac"
+The gateway instead of the inferred one; repeat for several.
+.TP
+.BI \-\-local\-net " cidr"
+A local network; repeat. Exactly these are LAN, everything else Internet.
+.SH PERMISSIONS
+The .deb and .rpm packages run
+.PP
+.RS
+.B setcap cap_net_raw,cap_net_admin+ep /usr/bin/bitfrost
+.RE
+.PP
+at installation, so live capture works for ordinary users. If that failed
+(for example on a file system without extended attributes), run the command
+above as root. Bitfrost itself never runs as root: started as root, live
+capture refuses and prints the
+.B setcap
+command instead.
+.PP
+File capabilities belong to the file and are lost when the binary is
+replaced. For the bare binary run
+.B sudo setcap cap_net_raw,cap_net_admin+ep
+.I path/to/bitfrost
+once (again after every update). The AppImage cannot carry capabilities (its
+binary lives in a read-only image mounted at run time): use the .deb or .rpm
+for live capture, or extract it with
+.B \-\-appimage\-extract
+and run
+.B setcap
+on
+.IR squashfs\-root/usr/bin/bitfrost .
+.B demo
+and
+.B replay
+work everywhere without privileges.
+.SH FILES
+.TP
+.I ~/.config/bitfrost/bitfrost.toml
+User configuration.
+.TP
+.I /usr/share/doc/bitfrost/bitfrost.example.toml
+Annotated example configuration.
+.TP
+.I ~/.local/state/bitfrost/bitfrost.log
+Log of the last run (the run before is kept as
+.IR bitfrost.old.log ).
+.TP
+.I ~/.config/bitfrost/settings.toml
+Settings saved by the launcher menu; override the configuration file, the
+command line overrides both.
+.TP
+.I ~/.local/state/bitfrost/devices\-<iface>.tsv
+Known devices of live capture, with the names given with N or in the
+launcher's Devices page and its per-device switches (return alert, known).
+.SH KEYS
+In the window: Space bullet time, 1\(en8 scenes, L legend, ? or F1 key help,
+F3 performance overlay, F11 fullscreen, F12 screenshot, M mute, N name the
+LAN device of the open info card, D split the trigram cube into LAN and
+Internet, O group the topology map by provider, owner or top-level domain,
+F10 launcher menu, Esc close the open card or overlay, else the launcher
+menu, Q quit. The key help lists all keys.
+.SH ENVIRONMENT
+.TP
+.B RUST_LOG
+Log level
+.RB ( error ,
+.BR warn ,
+.BR info ,
+.BR debug ).
+.TP
+.B WGPU_BACKEND
+Force a GPU backend
+.RB ( vulkan ,
+.BR gl ).
+.SH EXAMPLES
+.TP
+.B bitfrost demo \-\-scene planetarium
+Synthetic traffic in the planetarium scene.
+.TP
+.B bitfrost run \-i eth0 \-i wlan0 \-\-layout 2x2
+Live capture on two interfaces, four panels.
+.TP
+.B bitfrost replay \-\-loop capture.pcapng
+Replay a capture in a loop.
+.TP
+.B bitfrost watch \-\-json > anomalies.jsonl
+Headless anomaly log.
+.SH LICENCE
+GPL-3.0-only. Third-party licences:
+.IR /usr/share/doc/bitfrost/THIRD_PARTY_LICENSES .
+.SH SEE ALSO
+.BR setcap (8),
+.BR capabilities (7),
+.BR pcap (3)
+.PP
+https://github.com/MrRolid/Bitfrost

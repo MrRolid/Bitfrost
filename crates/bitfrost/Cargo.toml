@@ -1,0 +1,102 @@
+[package]
+name = "bitfrost"
+description = "Bitfrost: live matrix-style visualisation of data flow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bitfrost"
+path = "src/main.rs"
+
+# The same program as a console application: on Windows `bitfrost.exe` is a
+# GUI application (no console window behind the visualisation), so
+# `bitfrost-console.exe diag` shows its output in the terminal.
+[[bin]]
+name = "bitfrost-console"
+path = "src/console.rs"
+
+[features]
+default = ["sound"]
+# Real-time sound output through cpal/ALSA (needs libasound.so.2 at run time
+# and the ALSA pkg-config entry at build time). Without it `audio-render`
+# still works and the HUD says the sound is not supported.
+sound = ["bitfrost-audio/device"]
+
+[dependencies]
+bitfrost-core.workspace = true
+bitfrost-probe.workspace = true
+bitfrost-view.workspace = true
+bitfrost-audio.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+clap.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Message box for fatal errors, attaching to the parent console.
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+# .deb package (cargo-deb): `cargo deb -p bitfrost`. Asset sources are
+# relative to this directory; the release workflow sets --deb-version.
+[package.metadata.deb]
+name = "bitfrost"
+maintainer = "Martin Vorel <martin@vorel.eu>"
+copyright = "2026 Martin Vorel"
+license-file = ["../../LICENSE", "0"]
+section = "net"
+priority = "optional"
+extended-description = """\
+Bitfrost captures network packets (AF_PACKET) and disk activity, classifies \
+every flow (plain text, TLS, QUIC, VPN, media, high entropy, disk) and renders \
+it live on the GPU as matrix-style glyph rain and other scenes, with \
+sonification and anomaly detectors. A synthetic demo and pcap/pcapng replay \
+work without privileges; live capture uses CAP_NET_RAW, which the package \
+grants to /usr/bin/bitfrost with setcap."""
+depends = "$auto, libasound2, libc6, libcap2-bin"
+maintainer-scripts = "../../packaging/deb/"
+assets = [
+    ["target/release/bitfrost", "usr/bin/", "755"],
+    ["../../packaging/bitfrost.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/bitfrost.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/bitfrost.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../../packaging/bitfrost.1", "usr/share/man/man1/", "644"],
+    ["../../config/bitfrost.example.toml", "usr/share/doc/bitfrost/", "644"],
+    ["../../README.md", "usr/share/doc/bitfrost/", "644"],
+    ["../../LICENSE", "usr/share/doc/bitfrost/", "644"],
+    ["../../THIRD_PARTY_LICENSES", "usr/share/doc/bitfrost/", "644"],
+]
+
+# .rpm package (cargo-generate-rpm): `cargo generate-rpm -p crates/bitfrost`
+# after a release build. Asset sources are relative to the workspace root.
+[package.metadata.generate-rpm]
+name = "bitfrost"
+summary = "Live matrix-style visualisation of network and disk traffic"
+license = "GPL-3.0-only"
+url = "https://github.com/MrRolid/Bitfrost"
+post_install_script = "packaging/rpm/post_install.sh"
+assets = [
+    { source = "target/release/bitfrost", dest = "/usr/bin/bitfrost", mode = "755" },
+    { source = "packaging/bitfrost.desktop", dest = "/usr/share/applications/bitfrost.desktop", mode = "644" },
+    { source = "packaging/bitfrost.svg", dest = "/usr/share/icons/hicolor/scalable/apps/bitfrost.svg", mode = "644" },
+    { source = "packaging/bitfrost.png", dest = "/usr/share/icons/hicolor/256x256/apps/bitfrost.png", mode = "644" },
+    { source = "packaging/bitfrost.1", dest = "/usr/share/man/man1/bitfrost.1", mode = "644", doc = true },
+    { source = "config/bitfrost.example.toml", dest = "/usr/share/doc/bitfrost/bitfrost.example.toml", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/bitfrost/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/bitfrost/LICENSE", mode = "644" },
+    { source = "THIRD_PARTY_LICENSES", dest = "/usr/share/licenses/bitfrost/THIRD_PARTY_LICENSES", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+alsa-lib = "*"
+libcap = "*"

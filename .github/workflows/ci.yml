@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Smaller debug info keeps the cache and the runner disk in check.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy-test:
+    name: clippy + tests (Linux)
+    runs-on: ubuntu-24.04
+    env:
+      # The GPU tests (crates/bitfrost-view/tests) render offscreen through
+      # wgpu; lavapipe (Mesa's software Vulkan) is enough. Without an adapter
+      # they print "skipped" instead of failing, so pin the backend to make a
+      # missing driver visible in the log rather than silently skipping.
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          # libasound2-dev + pkg-config: cpal/alsa-sys (feature "sound").
+          # mesa-vulkan-drivers + libvulkan1: lavapipe for the wgpu tests.
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev mesa-vulkan-drivers libvulkan1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        # --nocapture so the "skipped: no adapter" lines of the wgpu tests
+        # reach the log; fail if they skipped (lavapipe missing).
+        run: |
+          set -o pipefail
+          cargo test --workspace -- --nocapture 2>&1 | tee test.log
+          if grep -q '^skipped:' test.log; then
+            echo "::error::wgpu tests were skipped: no Vulkan adapter (lavapipe) found"
+            exit 1
+          fi
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  windows:
+    name: check (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy (viewer, demo, replay; no live capture on Windows)
+        run: cargo clippy -p bitfrost --all-targets -- -D warnings
+      - name: tests (core, probe, audio, bitfrost)
+        run: cargo test -p bitfrost-core -p bitfrost-probe -p bitfrost-audio -p bitfrost
+
+  windows-smoke:
+    name: smoke test (Windows, no GPU)
+    # The runner has no GPU: the viewer must fall back to the Direct3D 12
+    # WARP software adapter, as on a virtual machine without 3D
+    # acceleration. Fails if any step exits with an error.
+    runs-on: windows-latest
+    env:
+      # Never block on a message box in CI.
+      BITFROST_NO_DIALOG: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: smoke
+      - name: Build (release)
+        run: cargo build --release -p bitfrost
+      - name: bitfrost-console diag
+        shell: pwsh
+        run: |
+          target/release/bitfrost-console.exe diag
+          if ($LASTEXITCODE -ne 0) { throw "diag failed with $LASTEXITCODE" }
+      - name: Snapshot of the demo (offscreen, WARP)
+        shell: pwsh
+        run: |
+          target/release/bitfrost-console.exe snapshot --demo --profile home --frames 30 --size 960x540 --out smoke-rain.png
+          if ($LASTEXITCODE -ne 0) { throw "snapshot failed with $LASTEXITCODE" }
+          target/release/bitfrost-console.exe snapshot --demo --scene planetarium --frames 30 --size 960x540 --out smoke-planetarium.png
+          if ($LASTEXITCODE -ne 0) { throw "snapshot failed with $LASTEXITCODE" }
+      - name: GUI build, started without arguments (demo window on WARP)
+        # As a double click: no arguments. It must open the demo window and
+        # keep running; it is stopped after 30 s. The log must show the
+        # adapter and no fatal error.
+        shell: pwsh
+        run: |
+          $p = Start-Process target/release/bitfrost.exe -PassThru
+          if ($p.WaitForExit(30000)) {
+            Get-Content "$env:LOCALAPPDATA/Bitfrost/bitfrost.log" -ErrorAction SilentlyContinue
+            throw "bitfrost.exe exited after <30 s with code $($p.ExitCode)"
+          }
+          $p.Kill()
+          Start-Sleep -Seconds 1
+          $log = Get-Content "$env:LOCALAPPDATA/Bitfrost/bitfrost.log"
+          $log | Select-Object -First 40
+          if (-not ($log | Select-String -SimpleMatch "adapter: ")) { throw "no adapter in the log" }
+          if ($log | Select-String -SimpleMatch "fatal:") { throw "fatal error in the log" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: |
+            smoke-*.png
+            rc2-*.txt
+          if-no-files-found: ignore

@@ -1,0 +1,75 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/).
+# Run with `cargo deny check`. CI runs the same check on every push.
+#
+# Bitfrost is GPL-3.0-only, so every dependency must be under a licence that
+# can be combined with GPLv3. The allow-list below contains only the licences
+# that are actually used by the dependency graph today; add a new one only
+# after checking that it is GPLv3-compatible.
+
+[graph]
+# The targets we ship: Linux (deb/rpm/AppImage/bare binary) and Windows (zip).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# RustSec advisory database (fetched over the network).
+version = 2
+yanked = "deny"
+ignore = [
+    # ttf-parser is unmaintained (no vulnerability). It comes in through
+    # fontdue (our glyph rasteriser) and winit -> sctk-adwaita, and has no
+    # maintained drop-in replacement in either. Revisit when fontdue or winit
+    # move to skrifa.
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained only; transitive via fontdue and winit, no upgrade available" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    # Our own crates.
+    "GPL-3.0-only",
+    # Permissive licences, all GPLv3-compatible.
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    # Boost Software License (clipboard-win, error-code: the clipboard on
+    # Windows, rc5); GPLv3-compatible according to the FSF.
+    "BSL-1.0",
+]
+# Not allowed (incompatible with GPL-3.0-only): GPL-2.0-only alone, SSPL,
+# BUSL, Commons Clause, proprietary, FoxIO License 1.1 (JA4+ except JA4).
+# Note: self_cell is "Apache-2.0 OR GPL-2.0-only"; cargo-deny picks the
+# allowed Apache-2.0 branch.
+exceptions = []
+
+[licenses.private]
+ignore = false
+
+[bans]
+# Several crates appear in two versions through the wgpu/winit stack; this is
+# expected upstream churn, so only warn.
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies inside the workspace have no version; that is fine.
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # OpenSSL is not wanted: crypto is pure Rust (aes-gcm, hkdf, sha2).
+    { name = "openssl-sys" },
+]
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
