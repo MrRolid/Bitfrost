@@ -4,6 +4,40 @@ Bitfrost is a beta until 1.0. 0.10.0 is the first public release; the
 earlier versions were private pre-releases. Versions before 0.6.0 were named
 after milestones only.
 
+## v0.11.0-rc1 – 2026-12-15 – system language, kiosk mode (part 1)
+
+### Added
+- **Language from the system**: at the first start the UI follows
+  `LC_ALL`, `LC_MESSAGES` or `LANG` (Linux, the first one set) or the
+  user's display language (Windows) when it is one of the six languages,
+  else English. `--lang`, `[general] language`, Settings and `F2` win; the
+  Settings page now saves the language only when it was chosen, so one
+  taken from the system follows it when it changes.
+- **Kiosk mode** for a lobby or kitchen screen: `bitfrost --kiosk` (also
+  with `demo`, `run`, `replay`) or Settings → start mode "kiosk". Fullscreen
+  without the menu, live capture on the default-route interface (the demo,
+  marked DEMO, where capture cannot start), the pointer hidden a few
+  seconds after it stops moving, the "? = help  L = legend" hint kept,
+  `F10` / `Esc` open the menu. Privacy is office unless set explicitly.
+- **Scene rotation in kiosk mode**, driven by data and never random: a
+  playlist (rain, planetarium, topology map, Yggdrasil, flocks) with a dwell
+  time of 90 s; a scene with nothing to show (Yggdrasil without plain DNS)
+  is skipped while empty. A new anomaly (warning or alert) switches at once
+  to the scene that shows its source – port scans to the planetarium, SYN
+  floods and RST storms to the flocks, LAN device anomalies to the topology
+  map – and holds it at least 60 s; an anomaly for another scene waits for
+  the hold, one for the same scene only relabels it. Without traffic
+  nothing switches. Switches are a 0.8 s crossfade from the old scene's
+  last frame; the HUD badge says "KIOSK · scene · rotation" or "KIOSK ·
+  scene · anomaly: Port scan". `[kiosk]` in the config: `playlist`,
+  `dwell`, `anomaly_hold`.
+- `packaging/bitfrost-kiosk.desktop`: an autostart example
+  (`~/.config/autostart`) and a "Lobby screen" section in the README.
+- Tests: locale names and precedence with fake environment values and
+  Windows language ids; the rotation rules; the exact scene sequence of the
+  first ten minutes of the office and the home demo through the real
+  generators and detectors; no switch without traffic; `[kiosk]` parsing.
+
 ## v0.10.0 – 2026-12-06 – first public release
 
 The first public release. It is the v0.10.0-rc9 code, tested on real

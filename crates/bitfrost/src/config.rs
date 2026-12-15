@@ -1,5 +1,5 @@
 //! Config file (SPEC 9.2). Read so far: `[general] language`, `[privacy]`,
-//! `[audio]`, `[watch]`, `[capture]` and `[layout]` (with `[[source]]` ids as names for the panes;
+//! `[audio]`, `[watch]`, `[capture]`, `[kiosk]` and `[layout]` (with `[[source]]` ids as names for the panes;
 //! the viewer reloads `[layout]` while running). Other source settings
 //! belong to later milestones and are ignored here.
 
@@ -10,6 +10,7 @@ use bitfrost_audio::{AudioSettings, Scale};
 use bitfrost_core::promo::{PromoConfig, PromoDomains, PromoIp};
 use bitfrost_core::watch::{Detector, WatchConfig};
 use bitfrost_view::i18n::Lang;
+use bitfrost_view::kiosk::KioskConfig;
 use bitfrost_view::panel::{LayoutConfig, parse_layout};
 use bitfrost_view::ui::Privacy;
 
@@ -33,6 +34,8 @@ pub struct Config {
     /// demo profile.
     pub start: bitfrost_view::menu::StartMode,
     pub profile: Option<bitfrost_probe::synth::DemoProfile>,
+    /// `[kiosk]`: the scene rotation of kiosk mode.
+    pub kiosk: KioskConfig,
 }
 
 /// `[view] quality` / `--quality`: automatic or a fixed preset.
@@ -130,14 +133,20 @@ pub fn parse_settings(text: &str) -> MenuSettings {
     s
 }
 
+/// The saved settings. The language is written only when it was chosen:
+/// one taken from the system locale must follow a later change of it.
 pub fn format_settings(s: &bitfrost_view::menu::UiSettings) -> String {
     let quality = s.quality.map_or("auto", |q| q.id());
+    let language = if s.lang_set {
+        format!("language = \"{}\"\n", s.lang.code())
+    } else {
+        String::new()
+    };
     format!(
         "# Saved by the Bitfrost launcher menu (Settings). Overrides bitfrost.toml;\n\
          # command-line options override both. Delete the file to go back.\n\
-         language = \"{}\"\nprivacy = \"{}\"\nsound_scheme = \"{}\"\nvolume = {:.1}\n\
+         {language}privacy = \"{}\"\nsound_scheme = \"{}\"\nvolume = {:.1}\n\
          quality = \"{}\"\nlayout = \"{}\"\nstart = \"{}\"\ndemo_profile = \"{}\"\n",
-        s.lang.code(),
         s.privacy.id(),
         s.scheme.id(),
         s.volume,
@@ -326,6 +335,7 @@ pub fn parse(text: &str) -> Result<Config> {
         watch,
         devices: parse_devices(&root)?,
         layout,
+        kiosk: parse_kiosk(&root)?,
         ..Config::default()
     };
     if let Some(g) = table(&root, "general")?
@@ -378,6 +388,57 @@ pub fn parse(text: &str) -> Result<Config> {
 }
 
 const NS: f64 = 1e9;
+
+/// `[kiosk]`: `playlist` (scene names), `dwell` and `anomaly_hold`
+/// (seconds).
+fn parse_kiosk(root: &toml::Table) -> Result<KioskConfig> {
+    let mut k = KioskConfig::default();
+    let Some(t) = table(root, "kiosk")? else {
+        return Ok(k);
+    };
+    let secs = |key: &str, v: &toml::Value, min: f64| -> Result<f64> {
+        let x = v
+            .as_float()
+            .or_else(|| v.as_integer().map(|i| i as f64))
+            .with_context(|| format!("kiosk.{key} must be a number of seconds"))?;
+        if !(min..=86_400.0).contains(&x) {
+            bail!("kiosk.{key} must be {min}–86400 seconds");
+        }
+        Ok(x)
+    };
+    for (key, v) in t {
+        match key.as_str() {
+            "playlist" => {
+                let list = v
+                    .as_array()
+                    .context("kiosk.playlist must be a list of scene names")?;
+                let mut out = Vec::new();
+                for x in list {
+                    let s = x
+                        .as_str()
+                        .context("kiosk.playlist must be a list of scene names")?;
+                    let scene = bitfrost_view::kiosk::parse_scene(s).with_context(|| {
+                        format!(
+                            "kiosk.playlist: unknown scene '{s}' (rain, waterfall, trigram, \
+                             planetarium, collider, yggdrasil, flocks, topology)"
+                        )
+                    })?;
+                    if !out.contains(&scene) {
+                        out.push(scene);
+                    }
+                }
+                if out.is_empty() {
+                    bail!("kiosk.playlist must name at least one scene");
+                }
+                k.playlist = out;
+            }
+            "dwell" => k.dwell_s = secs(key, v, 5.0)?,
+            "anomaly_hold" => k.anomaly_hold_s = secs(key, v, 0.0)?,
+            other => log::warn!("config: unknown key kiosk.{other} – ignored"),
+        }
+    }
+    Ok(k)
+}
 
 /// `[capture]` (rc7): `mode`, `mirror_share`, `gateway`, `local_nets`.
 fn parse_capture(root: &toml::Table) -> Result<bitfrost_core::netmodel::NetConfig> {
@@ -699,8 +760,9 @@ mod settings_tests {
 
     #[test]
     fn menu_settings_round_trip_and_override_the_file() {
-        let ui = bitfrost_view::menu::UiSettings {
+        let mut ui = bitfrost_view::menu::UiSettings {
             lang: Lang::Cs,
+            lang_set: true,
             privacy: Privacy::Stealth,
             scheme: bitfrost_audio::Scheme::Retro,
             volume: 0.3,
@@ -732,6 +794,39 @@ mod settings_tests {
         assert_eq!(s.volume, None);
         assert_eq!(s.start, Some(bitfrost_view::menu::StartMode::Live));
         assert_eq!(parse_settings("not toml ["), MenuSettings::default());
+        // A language from the system locale is not saved: it follows the
+        // locale until it is chosen in Settings (or with F2 / --lang).
+        ui.lang_set = false;
+        let s = parse_settings(&format_settings(&ui));
+        assert_eq!(s.lang, None);
+        assert_eq!(s.privacy, Some(Privacy::Stealth));
+        ui.start = bitfrost_view::menu::StartMode::Kiosk;
+        let s = parse_settings(&format_settings(&ui));
+        assert_eq!(s.start, Some(bitfrost_view::menu::StartMode::Kiosk));
+    }
+
+    #[test]
+    fn kiosk_section() {
+        use bitfrost_view::panel::SceneKind;
+        assert_eq!(parse("").unwrap().kiosk, KioskConfig::default());
+        let c = parse(
+            "[kiosk]\nplaylist = [\"topology\", \"rain\", \"topology\"]\ndwell = 30\n\
+             anomaly_hold = 45.5\n",
+        )
+        .unwrap();
+        assert_eq!(c.kiosk.playlist, [SceneKind::Topology, SceneKind::Rain]);
+        assert_eq!(c.kiosk.dwell_s, 30.0);
+        assert_eq!(c.kiosk.anomaly_hold_s, 45.5);
+        for bad in [
+            "[kiosk]\nplaylist = []\n",
+            "[kiosk]\nplaylist = [\"skyline\"]\n",
+            "[kiosk]\nplaylist = \"rain\"\n",
+            "[kiosk]\ndwell = 1\n",
+            "[kiosk]\nanomaly_hold = -1\n",
+            "kiosk = 3\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 }
 
@@ -780,9 +875,11 @@ mod tests {
         let text = include_str!("../../../config/bitfrost.example.toml");
         let c = parse(text).unwrap();
         assert_eq!(c.audio, AudioSettings::default());
-        assert_eq!(c.language, Some(Lang::En));
+        // Commented out: the system's language unless chosen.
+        assert_eq!(c.language, None);
         assert_eq!(c.privacy, Some(Privacy::Office));
         assert_eq!(c.promo, PromoConfig::default());
+        assert_eq!(c.kiosk, KioskConfig::default());
         assert_eq!(c.watch.gateway, Some([192, 168, 1, 1]));
         assert_eq!(c.watch.known_macs.len(), 1);
         assert_eq!(c.watch.learn_ns, 120_000_000_000);

@@ -285,7 +285,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bitfrost"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bitfrost-audio",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "bitfrost-audio"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bitfrost-core",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "bitfrost-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -331,11 +331,11 @@ dependencies = [
 
 [[package]]
 name = "bitfrost-ebpf"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "bitfrost-probe"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "bitfrost-core",
@@ -347,14 +347,14 @@ dependencies = [
 
 [[package]]
 name = "bitfrost-proto"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bitfrost-core",
 ]
 
 [[package]]
 name = "bitfrost-view"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "arboard",

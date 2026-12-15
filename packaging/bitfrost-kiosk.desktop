@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Bitfrost on a lobby or kitchen screen: copy this file to
+# ~/.config/autostart/ and Bitfrost starts in kiosk mode at login
+# (fullscreen, no menu, the pointer hidden, scenes in rotation).
+# F10 or Esc opens the menu, Q quits. See README, "Lobby screen".
+Type=Application
+Version=1.5
+Name=Bitfrost (kiosk)
+Comment=Live network visualisation on a lobby screen
+Exec=bitfrost --kiosk
+Icon=bitfrost
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=10

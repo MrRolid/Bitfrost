@@ -25,6 +25,10 @@ hud-shown = gezeigt 1:{ $n }
 hud-shown-ctrl = (SYN/FIN 1:{ $ctrl })
 hud-frozen = EINGEFROREN
 hud-corner-hint = ? = Hilfe   L = Legende
+hud-kiosk = KIOSK · { $scene } · { $why }
+kiosk-why-rotation = Rotation
+kiosk-why-key = per Taste gewählt
+kiosk-why-anomaly = Anomalie: { $detector }
 state-on = an
 state-off = aus
 
@@ -208,6 +212,8 @@ legend-rain-demo-title = DEMO
 legend-rain-demo-body = Die Daten stammen aus dem eingebauten Generator, nicht aus einem echten Netzwerk. Das Profil home (Standard) spielt eine Schleife von etwa zehn Minuten; das Abzeichen nennt ihre Phase, z. B. „DEMO · Portscan“. Inszenierte Angriffe sind gewöhnliche Pakete, die die Detektoren selbst finden müssen.
 legend-quality-title = Qualitätsstufe
 legend-quality-body = Niedrig, Mittel, Hoch oder Ultra. Höhere Stufen zeigen mehr der echten Daten (niedrigere Stichprobenverhältnisse, längere Trigramm-Historie) und zeichnen schärfer (volle Auflösung, Bloom; Ultra zeichnet in 1,5× und skaliert herunter); keine fügt einen Effekt ohne Daten hinzu. Standardmäßig wird die Stufe aus der beim Start gemessenen GPU-Zeit gewählt und sinkt um eine Stufe, wenn die Bildrate unter 30 fps bleibt – das Abzeichen sagt dann „gesenkt“. In den Einstellungen lässt sich eine Stufe festlegen.
+legend-kiosk-title = KIOSK
+legend-kiosk-body = Kiosk-Modus für einen Bildschirm im Foyer (--kiosk): welche Szene zu sehen ist und warum. „Rotation“ = die nächste Szene der Liste nach ihrer Verweildauer ([kiosk] playlist, dwell; eine Szene ohne ihre Daten wird übersprungen); „Anomalie: …“ = eine Warnung oder ein Alarm eines Detektors hat auf die Szene geschaltet, die seine Quelle hervorhebt; sie bleibt mindestens anomaly_hold Sekunden. Nichts wird zufällig gewählt; ohne Daten steht das Bild still.
 legend-rain-promo-title = PROMO
 legend-rain-promo-body = Promo-Modus für Videos: Adressen, Geräte- und Dateinamen werden durch realistische Fantasiewerte ersetzt. Derselbe echte Wert bekommt immer denselben Ersatzwert.
 
@@ -283,10 +289,11 @@ menu-quality-auto = automatisch ({ $preset })
 menu-set-layout = Standard-Aufteilung
 menu-set-layout-hint = Panels auf dem Bildschirm: 1, 2, 1+2, 2x2 oder 3x3 (G wechselt im Betrieb).
 menu-set-start = Beim Start
-menu-set-start-hint = Was Bitfrost beim Start ohne Befehl tut: dieses Menü zeigen, die Demo starten oder den Live-Mitschnitt an der Schnittstelle mit der Standardroute starten.
+menu-set-start-hint = Was Bitfrost beim Start ohne Befehl tut: dieses Menü zeigen, die Demo starten, den Live-Mitschnitt an der Schnittstelle mit der Standardroute starten oder den Kiosk-Modus für einen Bildschirm im Foyer (Live-Mitschnitt im Vollbild, die Demo, wo kein Mitschnitt starten kann, wechselnde Szenen).
 menu-start-menu = Menü zeigen
 menu-start-demo = Demo starten
 menu-start-live = Live-Mitschnitt starten
+menu-start-kiosk = im Kiosk-Modus starten
 scheme-ambient = Ambient
 scheme-ambient-hint = Akkorde nach Verkehrsmix und Phase, Helligkeit nach Durchsatz, Stereo nach Herkunft (LAN links, Internet rechts), sparsame Töne aus einzelnen Ereignissen.
 scheme-retro = Retro-Terminal
@@ -519,6 +526,7 @@ gw-evidence-dhcp = DHCP-Router-Option
 gw-evidence-arp = ARP
 card-gateway-evidence = Belege
 help-mode = Erfassungsmodus: { $mode }. Startoptionen: --mode auto | host | mirror, --gateway, --local-net
+help-kiosk = Kiosk-Modus: Die Szenen wechseln nach der Liste in [kiosk]; eine Anomalie schaltet auf die Szene, die ihre Quelle zeigt. F10 / Esc öffnet das Menü.
 pl-rtt-none = RTT –
 pl-status = { $planets } Hosts · { $measured } mit RTT · Kometen 1:{ $n } · { $rate }
 legend-pl-sun-title = Der Stern = dieser Rechner (Spiegelport: das Gateway)

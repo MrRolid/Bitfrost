@@ -51,16 +51,25 @@ pub enum StartMode {
     Demo,
     /// Live capture on the default-route interface, without the menu.
     Live,
+    /// Kiosk mode (a lobby screen): fullscreen, live capture (the demo
+    /// where it cannot start), scenes in rotation.
+    Kiosk,
 }
 
 impl StartMode {
-    pub const ALL: [StartMode; 3] = [StartMode::Menu, StartMode::Demo, StartMode::Live];
+    pub const ALL: [StartMode; 4] = [
+        StartMode::Menu,
+        StartMode::Demo,
+        StartMode::Live,
+        StartMode::Kiosk,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             StartMode::Menu => "menu",
             StartMode::Demo => "demo",
             StartMode::Live => "live",
+            StartMode::Kiosk => "kiosk",
         }
     }
 
@@ -83,6 +92,9 @@ pub fn profile_id(p: DemoProfile) -> &'static str {
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiSettings {
     pub lang: Lang,
+    /// The language was chosen (Settings, F2, `--lang`, the config) rather
+    /// than taken from the system locale; only a chosen one is saved.
+    pub lang_set: bool,
     pub privacy: Privacy,
     pub scheme: bitfrost_audio::Scheme,
     pub volume: f32,
@@ -1402,6 +1414,7 @@ mod tests {
     fn settings() -> UiSettings {
         UiSettings {
             lang: Lang::En,
+            lang_set: false,
             privacy: Privacy::Office,
             scheme: bitfrost_audio::Scheme::Ambient,
             volume: 0.5,

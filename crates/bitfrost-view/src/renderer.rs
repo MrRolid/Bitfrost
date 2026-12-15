@@ -175,6 +175,8 @@ pub struct GpuShared {
     p_down: wgpu::RenderPipeline,
     p_up: wgpu::RenderPipeline,
     p_composite: wgpu::RenderPipeline,
+    /// The composite mixed over what is there (kiosk crossfade).
+    p_composite_mix: wgpu::RenderPipeline,
     pub axes_draw: wgpu::RenderPipeline,
     pub waterfall_draw: wgpu::RenderPipeline,
     pub waterfall_pick: wgpu::RenderPipeline,
@@ -644,6 +646,12 @@ impl GpuShared {
         let p_down = mk("down", "fs_down", HDR, None);
         let p_up = mk("up", "fs_up", HDR, add);
         let p_composite = mk("composite", "fs_composite", output_format, None);
+        let p_composite_mix = mk(
+            "composite mix",
+            "fs_composite",
+            output_format,
+            Some(gpu::CONSTANT_MIX),
+        );
 
         let reduced = ctx.reduced.is_some();
         Arc::new(GpuShared {
@@ -696,6 +704,7 @@ impl GpuShared {
             p_down,
             p_up,
             p_composite,
+            p_composite_mix,
             axes_draw,
             waterfall_draw,
             waterfall_pick,
@@ -1028,6 +1037,9 @@ pub struct Renderer {
     quality: Quality,
     parity: usize,
     bloom_on: bool,
+    /// Below 1 the output is mixed over the previous scene's last frame
+    /// (kiosk crossfade); panel text is drawn only at 1.
+    pub opacity: f32,
 
     pub cell: [f32; 2],
     pub rows: u32,
@@ -1149,6 +1161,7 @@ impl Renderer {
             quality,
             parity: 0,
             bloom_on: true,
+            opacity: 1.0,
             cell: [0.0; 2],
             rows: 0,
             glyph_scale: 1.12,
@@ -1516,7 +1529,7 @@ impl Renderer {
         }
 
         // 5. composite + panel text
-        self.encode_output_with(encoder, output, vp, p);
+        self.encode_output_with(encoder, output, vp, p, true);
         self.parity = 1 - p;
     }
 
@@ -1528,7 +1541,17 @@ impl Renderer {
         vp: Viewport,
     ) {
         // parity was flipped after the last encode; the latest trail is 1-parity.
-        self.encode_output_with(encoder, output, vp, 1 - self.parity);
+        self.encode_output_with(encoder, output, vp, 1 - self.parity, true);
+    }
+
+    /// The most recent frame without the panel text, under a crossfade.
+    pub fn encode_last_frame(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        vp: Viewport,
+    ) {
+        self.encode_output_with(encoder, output, vp, 1 - self.parity, false);
     }
 
     fn encode_output_with(
@@ -1537,15 +1560,27 @@ impl Renderer {
         output: &wgpu::TextureView,
         vp: Viewport,
         p: usize,
+        text: bool,
     ) {
         let sh = &self.shared;
         let mut rp = load_pass(encoder, output, "composite");
         vp.apply(&mut rp);
-        rp.set_pipeline(&sh.p_composite);
+        let o = self.opacity.clamp(0.0, 1.0) as f64;
+        if o < 1.0 {
+            rp.set_pipeline(&sh.p_composite_mix);
+            rp.set_blend_constant(wgpu::Color {
+                r: o,
+                g: o,
+                b: o,
+                a: o,
+            });
+        } else {
+            rp.set_pipeline(&sh.p_composite);
+        }
         rp.set_bind_group(0, &self.post_g0, &[]);
         rp.set_bind_group(1, &self.targets.bg_composite[p], &[]);
         rp.draw(0..3, 0..1);
-        if self.text_count > 0 {
+        if text && o >= 1.0 && self.text_count > 0 {
             rp.set_pipeline(&sh.text_draw);
             rp.set_bind_group(0, &self.g0, &[]);
             rp.set_bind_group(1, &self.text_bg, &[]);

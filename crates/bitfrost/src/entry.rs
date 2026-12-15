@@ -22,6 +22,7 @@ mod diag;
 mod netid;
 mod fatal;
 mod launch;
+mod locale;
 mod watchcmd;
 
 #[derive(Parser)]
@@ -35,6 +36,12 @@ struct Cli {
     /// says)
     #[command(subcommand)]
     cmd: Option<Cmd>,
+    /// Kiosk mode for a lobby screen: fullscreen without the menu, the
+    /// pointer hidden, scenes in rotation ([kiosk] in the config). Without a
+    /// command it captures live (the demo where it cannot); also with
+    /// demo, run and replay
+    #[arg(long, global = true)]
+    kiosk: bool,
 }
 
 #[derive(Subcommand)]
@@ -77,7 +84,7 @@ struct Common {
     /// Privacy level: lab, office, stealth, promo (0–3 also accepted; default from the config, else office)
     #[arg(long, value_parser = parse_privacy)]
     privacy: Option<Privacy>,
-    /// UI language: en, cs, ja, de, zh-CN, es (default from the config, else en)
+    /// UI language: en, cs, ja, de, zh-CN, es (default from the config, else the system's, else en)
     #[arg(long, value_parser = parse_lang)]
     lang: Option<Lang>,
     /// Start with the legend open (as L)
@@ -293,11 +300,13 @@ impl Common {
                 }),
             }
         }
+        let (lang, lang_explicit) = locale::resolve(self.lang, cfg.language);
         Ok(ViewOptions {
             layout,
             config_path: cfg.path.clone(),
-            privacy: self.privacy.or(cfg.privacy).unwrap_or_default(),
-            lang: self.lang.or(cfg.language).unwrap_or_default(),
+            privacy: start_privacy(self.privacy, cfg.privacy),
+            lang,
+            lang_explicit,
             promo: cfg.promo,
             show_legend: self.legend,
             show_help: self.help_overlay,
@@ -320,6 +329,20 @@ impl Common {
             ..ViewOptions::default()
         })
     }
+}
+
+/// `--privacy`, else the config / Settings, else office (also in kiosk
+/// mode: a lobby screen shows no more than an office one unless asked to).
+fn start_privacy(flag: Option<Privacy>, config: Option<Privacy>) -> Privacy {
+    flag.or(config).unwrap_or(Privacy::Office)
+}
+
+/// Kiosk mode over the window's options: fullscreen, no menu at start, the
+/// `[kiosk]` rotation.
+fn apply_kiosk(opts: &mut ViewOptions, kiosk: bitfrost_view::kiosk::KioskConfig) {
+    opts.kiosk = Some(kiosk);
+    opts.fullscreen = true;
+    opts.menu_at_start = false;
 }
 
 fn parse_quality(s: &str) -> Result<config::QualityChoice, String> {
@@ -441,7 +464,7 @@ struct WatchArgs {
     /// Privacy level of the evidence: lab, office, stealth, promo (default from the config, else lab)
     #[arg(long, value_parser = parse_privacy)]
     privacy: Option<Privacy>,
-    /// Language of the text output: en, cs, ja, de, zh-CN, es (default from the config, else en)
+    /// Language of the text output: en, cs, ja, de, zh-CN, es (default from the config, else the system's, else en)
     #[arg(long, value_parser = parse_lang)]
     lang: Option<Lang>,
     /// Config file (default ~/.config/bitfrost/bitfrost.toml if it exists)
@@ -660,22 +683,29 @@ enum StartPlan {
     Demo,
     /// Settings → start mode "live" (start directly; the menu on failure).
     Live,
+    /// `--kiosk` or Settings → start mode "kiosk": live capture (the demo
+    /// when it cannot start) in kiosk mode.
+    Kiosk,
 }
 
 /// The start decision: the menu unless the user chose to start directly in
 /// Settings (a fresh install has no `settings.toml`, so the menu).
-fn start_plan(mode: bitfrost_view::menu::StartMode) -> StartPlan {
+fn start_plan(mode: bitfrost_view::menu::StartMode, kiosk: bool) -> StartPlan {
     use bitfrost_view::menu::StartMode;
+    if kiosk {
+        return StartPlan::Kiosk;
+    }
     match mode {
         StartMode::Menu => StartPlan::Menu,
         StartMode::Demo => StartPlan::Demo,
         StartMode::Live => StartPlan::Live,
+        StartMode::Kiosk => StartPlan::Kiosk,
     }
 }
 
 /// `bitfrost` without a command: the launcher menu over the demo of the
 /// last profile, or what Settings → start mode says.
-fn run_default() -> Result<()> {
+fn run_default(kiosk: bool) -> Result<()> {
     use bitfrost_view::menu::LaunchReq;
     let Some(Cmd::Demo(a)) = Cli::try_parse_from(["bitfrost", "demo"])?.cmd else {
         unreachable!("demo parses");
@@ -683,7 +713,7 @@ fn run_default() -> Result<()> {
     let mut opts = a.window.apply(a.common.view()?);
     let mut launcher = window_setup(&a.common, &mut opts, 512, false, &NetArgs::default())?;
     let demo = LaunchReq::Demo(opts.profile);
-    let feed = match start_plan(opts.start_mode) {
+    let feed = match start_plan(opts.start_mode, kiosk) {
         StartPlan::Menu => {
             opts.menu_at_start = true;
             launcher.launch(&demo)?
@@ -702,13 +732,44 @@ fn run_default() -> Result<()> {
                 }
             }
         }
+        StartPlan::Kiosk => {
+            let cfg = config::load(None)?;
+            apply_kiosk(&mut opts, cfg.kiosk);
+            opts.names_saved = cfg.watch.remember_devices;
+            match cmd::start_capture(&[], 512, false, cfg.watch) {
+                Ok(f) => f,
+                Err(e) => {
+                    // A lobby screen has nobody to answer a menu: the
+                    // demo, marked DEMO in the HUD.
+                    log::warn!("kiosk: live capture failed: {e:#} – showing the demo");
+                    opts.names_saved = false;
+                    launcher.launch(&demo)?
+                }
+            }
+        }
     };
     bitfrost_view::run_window(feed, opts, Some(launcher))
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let kiosk = cli.kiosk;
     let Some(command) = cli.cmd else {
-        return run_default();
+        return run_default(kiosk);
+    };
+    if kiosk
+        && !matches!(
+            command,
+            Cmd::Run(_) | Cmd::Demo(_) | Cmd::Replay(_) | Cmd::Snapshot(_)
+        )
+    {
+        bail!("--kiosk needs a window: bitfrost --kiosk, or with demo, run or replay");
+    }
+    let kiosk_cfg = |c: &Common| -> Result<Option<bitfrost_view::kiosk::KioskConfig>> {
+        Ok(if kiosk {
+            Some(config::load(c.audio.config.as_deref())?.kiosk)
+        } else {
+            None
+        })
     };
     match command {
         Cmd::Run(a) => {
@@ -719,6 +780,9 @@ fn run(cli: Cli) -> Result<()> {
             let mut opts = a.window.apply(a.common.view()?);
             opts.names_saved = saved;
             let launcher = window_setup(&a.common, &mut opts, a.snaplen, a.promisc, &a.net)?;
+            if let Some(k) = kiosk_cfg(&a.common)? {
+                apply_kiosk(&mut opts, k);
+            }
             bitfrost_view::run_window(feed, opts, Some(launcher))
         }
         Cmd::Probe(_) => stub("probe", "M7"),
@@ -735,6 +799,9 @@ fn run(cli: Cli) -> Result<()> {
             )?;
             let mut opts = a.window.apply(a.common.view()?);
             let launcher = window_setup(&a.common, &mut opts, 512, false, &a.net)?;
+            if let Some(k) = kiosk_cfg(&a.common)? {
+                apply_kiosk(&mut opts, k);
+            }
             bitfrost_view::run_window(feed, opts, Some(launcher))
         }
         Cmd::Watch(a) => {
@@ -773,7 +840,7 @@ fn run(cli: Cli) -> Result<()> {
                 (feed, name)
             };
             let ui = bitfrost_view::ui::Ui::new(
-                a.lang.or(cfg.language).unwrap_or_default(),
+                locale::resolve(a.lang, cfg.language).0,
                 a.privacy.or(cfg.privacy).unwrap_or(Privacy::Lab),
                 cfg.promo,
             );
@@ -829,6 +896,9 @@ fn run(cli: Cli) -> Result<()> {
             let mut opts = a.window.apply(a.common.view()?);
             let launcher = window_setup(&a.common, &mut opts, 512, false, &NetArgs::default())?;
             opts.profile = demo.profile;
+            if let Some(k) = kiosk_cfg(&a.common)? {
+                apply_kiosk(&mut opts, k);
+            }
             bitfrost_view::run_window(feed, opts, Some(launcher))
         }
         Cmd::Snapshot(a) => {
@@ -862,6 +932,7 @@ fn run(cli: Cli) -> Result<()> {
                 view: {
                     let v = a.common.view()?;
                     ViewOptions {
+                        kiosk: kiosk_cfg(&a.common)?,
                         scale_factor: a.scale_factor,
                         // Snapshots are deterministic: never the automatic
                         // choice from a measured GPU time.
@@ -1026,14 +1097,18 @@ mod tests {
         assert_eq!(config::Config::default().start, StartMode::Menu);
         let mut c = config::Config::default();
         c.apply_settings(&config::parse_settings(""));
-        assert_eq!(start_plan(c.start), StartPlan::Menu);
+        assert_eq!(start_plan(c.start, false), StartPlan::Menu);
         // Only an explicit "start directly" skips it.
         c.apply_settings(&config::parse_settings("start = \"demo\"\n"));
-        assert_eq!(start_plan(c.start), StartPlan::Demo);
+        assert_eq!(start_plan(c.start, false), StartPlan::Demo);
         c.apply_settings(&config::parse_settings("start = \"live\"\n"));
-        assert_eq!(start_plan(c.start), StartPlan::Live);
+        assert_eq!(start_plan(c.start, false), StartPlan::Live);
         c.apply_settings(&config::parse_settings("start = \"menu\"\n"));
-        assert_eq!(start_plan(c.start), StartPlan::Menu);
+        assert_eq!(start_plan(c.start, false), StartPlan::Menu);
+        // Kiosk: from Settings, or --kiosk whatever Settings say.
+        assert_eq!(start_plan(c.start, true), StartPlan::Kiosk);
+        c.apply_settings(&config::parse_settings("start = \"kiosk\"\n"));
+        assert_eq!(start_plan(c.start, false), StartPlan::Kiosk);
         // The desktop entry and the AppImage add no mode.
         let desktop = include_str!("../../../packaging/bitfrost.desktop");
         let main_exec = desktop.lines().find(|l| l.starts_with("Exec=")).unwrap();
@@ -1100,6 +1175,49 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["bitfrost", "demo", "--privacy", "4"]).is_err());
         assert!(Cli::try_parse_from(["bitfrost", "demo", "--lang", "zh-CN"]).is_ok());
+    }
+
+    /// `--kiosk` works before or after the command, only with a window.
+    #[test]
+    fn kiosk_flag_and_privacy() {
+        assert!(Cli::try_parse_from(["bitfrost", "--kiosk"]).unwrap().kiosk);
+        assert!(!Cli::try_parse_from(["bitfrost"]).unwrap().kiosk);
+        let c = Cli::try_parse_from(["bitfrost", "demo", "--kiosk"]).unwrap();
+        assert!(c.kiosk && matches!(c.cmd, Some(Cmd::Demo(_))));
+        let c = Cli::try_parse_from(["bitfrost", "--kiosk", "run", "-i", "eth0"]).unwrap();
+        assert!(c.kiosk && matches!(c.cmd, Some(Cmd::Run(_))));
+        let c = Cli::try_parse_from(["bitfrost", "bench", "x.pcap", "--kiosk"]).unwrap();
+        assert!(run(c).unwrap_err().to_string().contains("--kiosk needs a window"));
+        // Office unless set explicitly (flag over config / Settings).
+        assert_eq!(start_privacy(None, None), Privacy::Office);
+        assert_eq!(start_privacy(None, Some(Privacy::Lab)), Privacy::Lab);
+        assert_eq!(
+            start_privacy(Some(Privacy::Stealth), Some(Privacy::Lab)),
+            Privacy::Stealth
+        );
+        let mut o = ViewOptions {
+            menu_at_start: true,
+            ..ViewOptions::default()
+        };
+        apply_kiosk(&mut o, bitfrost_view::kiosk::KioskConfig::default());
+        assert!(o.fullscreen && !o.menu_at_start && o.kiosk.is_some());
+        assert_eq!(o.privacy, Privacy::Office);
+    }
+
+    /// The autostart example runs kiosk mode, and the README shows the same
+    /// entry.
+    #[test]
+    fn kiosk_autostart_example() {
+        let file = include_str!("../../../packaging/bitfrost-kiosk.desktop");
+        let entry: Vec<&str> = file.lines().filter(|l| !l.starts_with('#')).collect();
+        assert!(entry.contains(&"Exec=bitfrost --kiosk"));
+        let readme = include_str!("../../../README.md");
+        let start = readme.find("```ini\n[Desktop Entry]").expect("README block");
+        let block = &readme[start + "```ini\n".len()..];
+        let block: Vec<&str> = block[..block.find("```").unwrap()].lines().collect();
+        assert_eq!(block, entry);
+        let c = Cli::try_parse_from(["bitfrost", "--kiosk"]).unwrap();
+        assert!(c.kiosk && c.cmd.is_none());
     }
 
     #[test]

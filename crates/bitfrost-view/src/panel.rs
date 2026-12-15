@@ -448,6 +448,9 @@ pub struct Panel {
     /// time, pick id, message), kept whatever the scene (rc9): the tree
     /// opens with what was asked instead of an empty panel.
     pub dns_hist: std::collections::VecDeque<(f64, u32, bitfrost_core::DnsSample)>,
+    /// Kiosk crossfade: the previous scene's renderer (its last frame is
+    /// composited under the new scene) and the wall clock of the switch.
+    pub fade_from: Option<(Renderer, f64)>,
 }
 
 impl Panel {
@@ -472,6 +475,7 @@ impl Panel {
             camera: CameraGpu::default(),
             wf_bg: Some(Box::default()),
             dns_hist: std::collections::VecDeque::new(),
+            fade_from: None,
         };
         p.set_scene(ctx, kind);
         p
@@ -491,8 +495,10 @@ impl Panel {
     }
 
     /// Switch the scene; a new scene starts empty (nothing is replayed),
-    /// except the waterfall's 60 s and the tree's DNS history.
-    pub fn set_scene(&mut self, ctx: &GpuCtx, kind: SceneKind) {
+    /// except the waterfall's 60 s and the tree's DNS history. Returns the
+    /// previous scene's renderer (dropped by the caller, or kept for a
+    /// crossfade).
+    pub fn set_scene(&mut self, ctx: &GpuCtx, kind: SceneKind) -> Renderer {
         let shared = self.renderer.shared.clone();
         let privacy = match &self.scene {
             SceneImpl::Rain(r) => r.privacy,
@@ -531,11 +537,15 @@ impl Panel {
             SceneKind::Topology => SceneImpl::Topology(Box::new(Topology::new(ctx, &shared))),
         };
         // Particles of the previous scene end with it.
-        self.renderer = Renderer::new(ctx, shared, &self.name, self.vp.w as u32, self.vp.h as u32);
+        let old = std::mem::replace(
+            &mut self.renderer,
+            Renderer::new(ctx, shared, &self.name, self.vp.w as u32, self.vp.h as u32),
+        );
         if let SceneImpl::Rain(r) = &mut self.scene {
             r.layout(&self.renderer);
         }
         self.bt = BulletTime::default();
+        old
     }
 
     /// A panel narrower or lower than one pixel is not rendered.
@@ -544,6 +554,8 @@ impl Panel {
     }
 
     pub fn set_viewport(&mut self, ctx: &GpuCtx, vp: Viewport) {
+        // The old frame of a crossfade has the old size.
+        self.fade_from = None;
         self.vp = vp;
         self.renderer.resize(ctx, vp.w as u32, vp.h as u32);
         if let SceneImpl::Rain(r) = &mut self.scene {

@@ -25,6 +25,10 @@ hud-shown = 显示 1:{ $n }
 hud-shown-ctrl = (SYN/FIN 1:{ $ctrl })
 hud-frozen = 已冻结
 hud-corner-hint = ? = 帮助   L = 图例
+hud-kiosk = KIOSK · { $scene } · { $why }
+kiosk-why-rotation = 轮换
+kiosk-why-key = 按键选择
+kiosk-why-anomaly = 异常：{ $detector }
 state-on = 开
 state-off = 关
 
@@ -205,6 +209,8 @@ legend-rain-demo-title = DEMO
 legend-rain-demo-body = 数据来自内置生成器，而非真实网络。home 配置（默认）循环播放约十分钟的时间线；徽章显示当前阶段，例如“DEMO · 端口扫描”。模拟的攻击只是普通数据包，必须由检测器自行发现。
 legend-quality-title = 画质预设
 legend-quality-body = 低、中、高或极高。更高的预设显示更多真实数据（更低的采样比、更长的三元组历史）并绘制得更清晰（全分辨率、泛光；极高以 1.5 倍绘制后缩小）；任何预设都不添加没有数据的效果。默认根据启动时测得的 GPU 时间选择，帧率持续低于 30 fps 时降低一级，徽章会显示“已降低”。可在设置中固定预设。
+legend-kiosk-title = KIOSK
+legend-kiosk-body = 用于大厅屏幕的信息亭模式（--kiosk）：当前显示的场景及其被选中的原因。“轮换” = 停留时间结束后列表中的下一个场景（[kiosk] playlist、dwell；没有相应数据的场景会被跳过）；“异常：…” = 检测器的警告或警报切换到突出显示其来源的场景，并至少停留 anomaly_hold 秒。不会随机选择；没有数据时画面保持静止。
 legend-rain-promo-title = PROMO
 legend-rain-promo-body = 用于视频的宣传模式:地址、设备名和文件名会被替换为逼真的假值。同一个真实值总是对应同一个假值。
 
@@ -280,10 +286,11 @@ menu-quality-auto = 自动（{ $preset }）
 menu-set-layout = 默认布局
 menu-set-layout-hint = 屏幕上的面板：1、2、1+2、2x2 或 3x3（运行时按 G 切换）。
 menu-set-start = 启动时
-menu-set-start-hint = 不带命令启动时 Bitfrost 的行为：显示此菜单、启动演示，或在默认路由接口上启动实时抓包。
+menu-set-start-hint = 不带命令启动时 Bitfrost 的行为：显示此菜单、启动演示、在默认路由接口上启动实时抓包，或用于大厅屏幕的信息亭模式（全屏实时抓包，无法抓包时运行演示，场景轮换）。
 menu-start-menu = 显示菜单
 menu-start-demo = 启动演示
 menu-start-live = 启动实时抓包
+menu-start-kiosk = 以信息亭模式启动
 scheme-ambient = 氛围
 scheme-ambient-hint = 和弦跟随流量构成和阶段，亮度来自吞吐量，声像来自来源（局域网在左，互联网在右），单个事件产生稀疏的音符。
 scheme-retro = 复古终端
@@ -504,6 +511,7 @@ gw-evidence-dhcp = DHCP 路由器选项
 gw-evidence-arp = ARP
 card-gateway-evidence = 依据
 help-mode = 捕获模式：{ $mode }。启动选项：--mode auto | host | mirror、--gateway、--local-net
+help-kiosk = 信息亭模式：场景按 [kiosk] 列表轮换；出现异常时切换到显示其来源的场景。F10 / Esc 打开菜单。
 pl-rtt-none = RTT –
 pl-status = 主机 { $planets } · 有 RTT { $measured } · 彗星 1:{ $n } · { $rate }
 legend-pl-sun-title = 恒星 = 本机（镜像端口：网关）

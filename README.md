@@ -33,6 +33,7 @@ same detectors as a live capture.
 - [Demo profiles](#demo-profiles)
 - [Keys](#keys)
 - [Privacy and promo mode](#privacy-and-promo-mode)
+- [Lobby screen](#lobby-screen)
 - [Configuration](#configuration)
 - [Languages](#languages)
 - [Limits](#limits)
@@ -46,6 +47,7 @@ bitfrost demo                          # built-in household demo (marked DEMO), 
 bitfrost replay capture.pcapng --loop  # replay a capture
 bitfrost run -i eth0                   # live capture (needs CAP_NET_RAW, see Permissions)
 bitfrost watch -i eth0                 # the Watcher without a window: anomalies to stdout
+bitfrost --kiosk                       # lobby screen: fullscreen, scenes in rotation
 bitfrost snapshot --out shot.png       # offscreen render without a window
 ```
 
@@ -73,7 +75,8 @@ demo, never a decorative animation. Everything works with the keyboard
   directory or in Downloads.
 - **Settings** – language, privacy level, sound scheme and volume, quality
   preset, default layout, and what happens at the next start without a
-  command: the menu, the demo, or live capture directly. Saved at once to
+  command: the menu, the demo, live capture directly, or kiosk mode (see
+  [Lobby screen](#lobby-screen)). Saved at once to
   `settings.toml` next to the config file (it overrides `bitfrost.toml`;
   command-line options override both).
 - **Devices** – the devices remembered from live captures (MAC, vendor,
@@ -87,8 +90,8 @@ demo, never a decorative animation. Everything works with the keyboard
 
 Without a mode the menu is always the first thing shown, already over the
 dimmed background – also from the desktop entry and the AppImage, which start
-plain `bitfrost`. Only Settings → start mode "demo" or "live" (start
-directly) skips it; a fresh install has no `settings.toml` and shows the
+plain `bitfrost`. Only Settings → start mode "demo", "live" or "kiosk"
+(start directly) skips it; a fresh install has no `settings.toml` and shows the
 menu. A mode given on the command line (`bitfrost demo`, `run`, `replay`)
 starts directly; the menu is then one key away.
 
@@ -573,6 +576,65 @@ Four levels (key `P`, `--privacy`, `[privacy] level`):
 Nothing is written to disk except screenshots, snapshots and renders you ask
 for. Bitfrost does not phone home.
 
+## Lobby screen
+
+Kiosk mode is for a screen nobody sits at – a lobby, a kitchen, a lab wall:
+`bitfrost --kiosk`, or Settings → start mode "kiosk" for every start without
+a command. It starts straight in fullscreen without the menu, captures live
+on the default-route interface (where it cannot – no capture permission, or
+Windows – it shows the demo, marked DEMO), and hides the mouse pointer a few
+seconds after it stops moving. The "? = help  L = legend" hint stays in the
+corner; `F10` or `Esc` opens the menu and `Q` quits. The privacy level is
+office unless `--privacy`, the config or Settings say otherwise. `--kiosk`
+also works with `demo`, `run` and `replay`.
+
+The scenes take turns, driven by the data and never at random:
+
+- every 90 s the next scene of the playlist (rain, planetarium, topology map,
+  Yggdrasil, flocks); a scene with nothing to show – Yggdrasil without plain
+  DNS, for example – is skipped while it stays empty;
+- a new anomaly (a warning or an alert) switches at once to the scene that
+  shows its source: a port scan to the planetarium (the scanner is the rogue
+  body), SYN floods and RST storms to the flocks (the predator), anything
+  about a LAN device – new or returning devices, ARP spoofing, rogue DHCP or
+  IPv6 routers, poisoning, MAC floods, foreign DNS – to the topology map. It
+  stays at least 60 s; an anomaly for another scene waits for that, then
+  the playlist goes on;
+- without traffic nothing switches: a still screen means a quiet network.
+
+Switches are a short crossfade, and the HUD says what is on screen and why:
+"KIOSK · Planetarium · anomaly: Port scan" or "KIOSK · Rain · rotation".
+A scene key (`1`–`8`) still picks a scene; the rotation goes on after the
+dwell time.
+
+```toml
+[kiosk]
+playlist = ["rain", "planetarium", "topology", "yggdrasil", "flocks"]
+dwell = 90          # seconds per playlist scene
+anomaly_hold = 60   # an anomaly keeps its scene at least this long
+```
+
+To start it at login on a Linux desktop, put this file (it is also in the
+repository as [`packaging/bitfrost-kiosk.desktop`](packaging/bitfrost-kiosk.desktop))
+into `~/.config/autostart/bitfrost-kiosk.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Bitfrost (kiosk)
+Comment=Live network visualisation on a lobby screen
+Exec=bitfrost --kiosk
+Icon=bitfrost
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=10
+```
+
+Live capture needs the capability from [Permissions](#permissions) (the
+packages set it); use a user account that logs in automatically and a
+screen that does not blank.
+
 ## Configuration
 
 `~/.config/bitfrost/bitfrost.toml` (or `--config FILE`); every key is
@@ -582,14 +644,20 @@ documents them: `[general]`, `[view]` (quality preset), `[privacy]`,
 scheme), `[capture]` (capture mode, gateway, local networks – see
 [Mirror port](#mirror-port)), `[watch]` (detectors to switch off, learning time,
 known MACs, gateway, DHCP servers, IPv6 routers, resolvers, thresholds),
-`[watch.return]` (return notices) and `[devices]` (names by MAC). On
+`[watch.return]` (return notices), `[kiosk]` (the rotation of
+[kiosk mode](#lobby-screen)) and `[devices]` (names by MAC). On
 Windows the file is `%APPDATA%\bitfrost\bitfrost.toml` or `bitfrost.toml`
 next to the exe. The launcher's Settings page writes `settings.toml` in the
 same directory; delete it to go back to the config file alone.
 
 ## Languages
 
-The UI is natively English; switch with `F2`, `--lang` or `[general] language`.
+The UI is natively English. At the first start it follows the system:
+`LC_ALL`, `LC_MESSAGES` or `LANG` on Linux (the first one set), the user's
+display language on Windows – one of the six below, else English. A
+language chosen with `--lang`, `[general] language`, Settings or `F2` wins;
+Settings saves only a chosen language, so one taken from the system follows
+it when it changes.
 
 - **English** (`en`) – source language.
 - **Czech** (`cs`) – written by hand.

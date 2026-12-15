@@ -57,6 +57,33 @@ struct WindowState {
     fs_transition: Option<(Instant, bool)>,
     /// The menu was open after the last event (pointer visibility).
     menu_was_open: bool,
+    /// The pointer is visible (as last set).
+    pointer_shown: bool,
+    /// Last pointer movement (kiosk mode hides it after
+    /// [`crate::kiosk::CURSOR_HIDE_S`]).
+    pointer_moved: Option<Instant>,
+}
+
+impl WindowState {
+    fn show_pointer(&mut self, on: bool) {
+        self.window.set_cursor_visible(on);
+        self.pointer_shown = on;
+    }
+
+    /// Kiosk mode: the pointer shows while it moves and over the menu,
+    /// and hides a few seconds after it stops.
+    fn kiosk_pointer(&mut self) {
+        if self.viewer.kiosk.is_none() {
+            return;
+        }
+        let want = self.viewer.menu.open
+            || self
+                .pointer_moved
+                .is_some_and(|t| t.elapsed().as_secs_f64() < crate::kiosk::CURSOR_HIDE_S);
+        if want != self.pointer_shown {
+            self.show_pointer(want);
+        }
+    }
 }
 
 /// Longest wait for a fullscreen transition before F works again.
@@ -177,6 +204,8 @@ impl App {
             dragging: false,
             fs_transition: None,
             menu_was_open: false,
+            pointer_shown: !self.opts.fullscreen,
+            pointer_moved: None,
         });
         // First frame while still invisible, then show the window. If the
         // driver cannot present to an unmapped window, the window is shown
@@ -337,7 +366,7 @@ impl App {
             st.menu_was_open = open;
             // The pointer is hidden in fullscreen, except over the menu.
             if st.window.fullscreen().is_some() {
-                st.window.set_cursor_visible(open);
+                st.show_pointer(open);
             }
         }
     }
@@ -509,12 +538,12 @@ impl ApplicationHandler for App {
                         st.fs_transition = Some((Instant::now(), !fs));
                         if fs {
                             st.window.set_fullscreen(None);
-                            st.window.set_cursor_visible(true);
+                            st.show_pointer(true);
                         } else {
                             let mon = pick_monitor(el, self.opts.monitor)
                                 .or_else(|| st.window.current_monitor());
                             st.window.set_fullscreen(Some(Fullscreen::Borderless(mon)));
-                            st.window.set_cursor_visible(false);
+                            st.show_pointer(false);
                         }
                     }
                     (Key::Named(NamedKey::F3), _) => {
@@ -574,6 +603,8 @@ impl ApplicationHandler for App {
                 let p = (position.x as f32, position.y as f32);
                 let (dx, dy) = (p.0 - st.cursor.0, p.1 - st.cursor.1);
                 st.cursor = p;
+                st.pointer_moved = Some(Instant::now());
+                st.kiosk_pointer();
                 if st.viewer.menu.open {
                     st.viewer.menu_hover(p.0, p.1);
                     self.serve_menu(el);
@@ -654,6 +685,9 @@ impl ApplicationHandler for App {
         }
         st.window.request_redraw();
         self.serve_menu(el);
+        if let Some(st) = self.state.as_mut() {
+            st.kiosk_pointer();
+        }
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {

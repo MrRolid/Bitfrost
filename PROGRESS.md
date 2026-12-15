@@ -5,9 +5,9 @@
 > Author and committer: Martin Vorel <martin@vorel.eu>. No Co-Authored-By or any other
 > co-author or tool attribution.
 
-Current milestone: **v0.10.0 – first public release** (2026-12-06). The rc9 code, tested on
-real hardware, released publicly; the private development history (all rc tags) is archived in
-a separate private repository.
+Current milestone: **v0.11.0-rc1 – system language and kiosk mode, part 1** (2026-12-15).
+v0.10.0 (2026-12-06) is the first public release; the private development history (all rc
+tags before it) is archived in a separate private repository.
 
 Translations: `cs` is written by hand; **`de`, `es`, `ja` and `zh-CN` are machine translations
 awaiting native review**. `assets/i18n/REVIEW.md` lists the message ids added or changed in
@@ -33,6 +33,8 @@ cargo build --release
 ./target/release/bitfrost demo --traffic 1             # demo traffic 0 silence · 1 calm · 2 normal · 3 busy
 ./target/release/bitfrost snapshot --demo --traffic 0 --frames 600 --check-still --out x.png  # silence test
 ./target/release/bitfrost audio-render --empty --seconds 20 --out silence.wav  # only the cricket may sound
+./target/release/bitfrost --kiosk                       # lobby screen (also: demo --kiosk, run --kiosk)
+./target/release/bitfrost snapshot --kiosk --demo --profile office --frames 620 --sequence 540,20 --out k.png
 ```
 
 Sound keys: **M** toggles on/mute, **+ / −** volume in 10 % steps. Configuration: the `[audio]` section
@@ -1729,6 +1731,93 @@ traffic and has no address or only a quiet management address. "This host" must 
 - The Watcher uses only the explicit `--local-net` nets, not the ARP/DHCP-learned ones.
 - `bitfrost watch` prints no mode line (the HUD and diag do).
 
+## Kiosk-1 – system language and kiosk mode, part 1 – done (v0.11.0-rc1)
+
+### 1. Language from the system
+
+- [x] `bitfrost::locale`: without `--lang` and without a language in the config or
+      `settings.toml`, the UI language comes from `LC_ALL`, `LC_MESSAGES`, `LANG` (the first
+      one set and not empty, as for gettext) or `GetUserDefaultUILanguage` on Windows; one of
+      the six languages, else English (also for `C` / `POSIX`, and for `zh_TW` / `zh_HK`:
+      Traditional Chinese is not Simplified). `bitfrost watch` uses the same rule.
+- [x] An explicit choice wins and is remembered: `ViewOptions::lang_explicit` (set by
+      `--lang`, the config, Settings, and by changing the language in Settings or with F2);
+      `settings.toml` gets `language = …` only then, so a language taken from the locale
+      follows a later change of the locale instead of being frozen by the first save of any
+      other setting. The example config's `language` is commented out for the same reason.
+- [x] Tests with fake environment values: locale names (encodings, modifiers, regions,
+      C/POSIX, Traditional Chinese), precedence LC_ALL > LC_MESSAGES > LANG, empty values
+      skipped, an unsupported language gives English; Windows LANGIDs; flag > config >
+      system; the settings round trip without a chosen language.
+
+### 2. Kiosk mode
+
+- [x] `--kiosk` (a global flag: `bitfrost --kiosk`, `demo --kiosk`, `run --kiosk`,
+      `replay --kiosk`, `snapshot --kiosk` for checks; other commands refuse it) and
+      Settings → start mode "kiosk" (`StartMode::Kiosk`, saved as `start = "kiosk"`).
+- [x] Without a command: live capture on the default-route interface; when it cannot
+      start (no capability, Windows) the demo of the last profile, marked DEMO, with a
+      warning in the log – a lobby screen has nobody to answer the menu.
+- [x] Fullscreen, no menu at start; the pointer hides `CURSOR_HIDE_S` = 3 s after the last
+      movement and shows while it moves or over the menu (`WindowState::kiosk_pointer`);
+      the corner hint "? = help  L = legend" stays; F10 / Esc open the menu, Q quits.
+- [x] Privacy: `--privacy`, else the config / Settings, else office (`start_privacy`).
+
+### 3. Scene rotation
+
+- [x] `bitfrost_view::kiosk::Director`, pure logic on the viewer's simulated clock (stops in
+      bullet time, not stepped behind the menu): playlist (default rain, planetarium,
+      topology, Yggdrasil, flocks), `dwell` 90 s, `anomaly_hold` 60 s, `[kiosk]` in the
+      config (unknown scenes, an empty list, a dwell under 5 s are errors).
+- [x] Content per scene from what arrived in the last `CONTENT_S` = 60 s: rain any event,
+      Yggdrasil plain DNS messages, the trigram cube payload samples, the others network
+      packets. A scene without content is skipped, the current one is left early when it
+      runs empty, and with no content anywhere nothing switches (silence test).
+- [x] Anomalies: only new warnings and alerts (not updates, info or notice, the same rule as
+      for the scenes). `scene_for`: port scan → planetarium (rogue body), SYN flood / RST
+      storm → flocks (predator), new / returning device, ARP spoofing, rogue DHCP / RA,
+      LLMNR poisoning, MAC flood, foreign DNS → topology (marked node), DNS tunnel
+      (reserved) → Yggdrasil. Switch at once, hold ≥ 60 s, then the playlist goes on after
+      the scene it left. During a hold an anomaly for the same scene only relabels it and
+      one for another scene waits (one per scene, at most 4, dropped after `anomaly_hold`).
+      First version extended the hold on a same-scene anomaly: the office demo's port scans
+      (every ~35 s) then held the planetarium for ever and starved the LAN anomalies.
+- [x] Crossfade `FADE_S` = 0.8 s: `Panel::set_scene` returns the old renderer; the panel
+      keeps it in `fade_from` and composites its last frame (no text) under the new scene,
+      which is mixed over it with a constant-blend composite pipeline
+      (`GpuShared::p_composite_mix`, `gpu::CONSTANT_MIX`); dropped on resize, release and
+      degrade.
+- [x] HUD badge first in the top-right row: "KIOSK · Planetarium · anomaly: Port scan" /
+      "· rotation" / "· chosen with a key" (a scene key restarts the dwell); legend item
+      `kiosk` (Common::Kiosk) in every scene; a help line in kiosk mode.
+- [x] Tests: the rules (rotation, skipping, leaving an empty scene, hold, relabel, waiting
+      and dropped anomalies, keys, no data); the first 10 minutes of the office demo
+      (planetarium and topology take turns every 60 s on the demo's anomalies) and of the
+      home demo (rotation, interruptions, a relabelled hold at 153 s) through the real
+      generators and detectors at 10 Hz; the silent demo never switches.
+
+### 4. Autostart and docs
+
+- [x] `packaging/bitfrost-kiosk.desktop` (`Exec=bitfrost --kiosk`, for
+      `~/.config/autostart/`; not installed by the packages); README "Lobby screen" with the
+      same entry (a test compares them), the `[kiosk]` keys and the rotation rules; README
+      Languages, Quick start, Launcher menu, Configuration; man page `--kiosk` and the
+      language default; `config/bitfrost.example.toml` `[kiosk]`.
+- [x] Legend, help, all six `.ftl` files (8 new ids, `menu-set-start-hint` changed;
+      REVIEW.md), CHANGELOG. Version 0.11.0.
+
+### Notes for review (kiosk-1)
+
+- The pointer hiding and fullscreen start are verified only by code and tests, not on a real
+  monitor (the build VM has none); the crossfade, the badge and the switch on an anomaly are
+  verified with `snapshot --kiosk` (llvmpipe).
+- The Windows locale path (`GetUserDefaultUILanguage`) is checked by clippy for the Windows
+  target and by the LANGID mapping test only.
+- `--lang` does not write `settings.toml` by itself (no flag does); a language given with it
+  is saved when Settings next saves.
+- The rotation acts on the first panel; other panels of a multi-panel layout keep their
+  scenes.
+
 ## v0.10.0 – first public release – done
 
 - [x] Hygiene: gitleaks on the tree and the history (clean); no address, MAC, host name or path
@@ -1970,4 +2059,4 @@ the router's MAC; the MAC-keyed identity merged it into the gateway.
 
 ## Currently working on
 
-Nothing – v0.10.0 released publicly.
+Nothing – v0.11.0-rc1 (kiosk-1) released as a pre-release.

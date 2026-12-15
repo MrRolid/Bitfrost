@@ -271,6 +271,9 @@ pub struct HudInfo<'a> {
     pub quality: &'a str,
     /// Capture mode and why, translated (key help; empty = not shown).
     pub mode: &'a str,
+    /// Kiosk mode: the scene on screen and why, translated (empty = not
+    /// in kiosk mode).
+    pub kiosk: &'a str,
 }
 
 /// A panel as the HUD sees it.
@@ -970,6 +973,9 @@ impl Hud {
 
             // --- badges top-right (below the F3 overlay) ---
             let mut badges = Vec::new();
+            if !info.kiosk.is_empty() {
+                badges.push(info.kiosk.to_string());
+            }
             if info.demo {
                 if info.demo_phase.is_empty() {
                     badges.push(ui.t("hud-demo"));
@@ -1423,7 +1429,7 @@ fn help(out: &mut TextBatch, atlas: &Atlas, info: &HudInfo<'_>, ui: &Ui) {
             ],
         ),
     ];
-    let rows: usize = groups.iter().map(|g| g.1.len() + 2).sum::<usize>() + 4;
+    let rows: usize = groups.iter().map(|g| g.1.len() + 2).sum::<usize>() + 5;
     let fs = (r[3] / (rows as f32 * 1.05)).clamp(9.0, 30.0 * (h / 1080.0).max(0.6));
     let lh = fs * 1.05;
     let adv = fs * ADV;
@@ -1470,15 +1476,21 @@ fn help(out: &mut TextBatch, atlas: &Atlas, info: &HudInfo<'_>, ui: &Ui) {
         [0.5, 0.66, 0.55, 0.9],
         &ui.t("help-close"),
     );
+    let mut notes = Vec::new();
     if !info.mode.is_empty() {
-        let t = ui.ta("help-mode", &[("mode", info.mode.into())]);
+        notes.push(ui.ta("help-mode", &[("mode", info.mode.into())]));
+    }
+    if !info.kiosk.is_empty() {
+        notes.push(ui.t("help-kiosk"));
+    }
+    for (k, t) in notes.iter().enumerate() {
         out.text(
             atlas,
             x0,
-            y + lh,
+            y + lh * (k + 1) as f32,
             fs * 0.85,
             [0.5, 0.66, 0.55, 0.9],
-            &take_cols(&t, ((r[2] - 3.0 * fs) / adv) as usize),
+            &take_cols(t, ((r[2] - 3.0 * fs) / adv) as usize),
         );
     }
 }
@@ -2324,6 +2336,7 @@ mod tests {
                             gpu_warn: "",
                             quality: "",
                             mode: "",
+                            kiosk: "",
                             source: "demo (synthetic)",
                             sources: &sources,
                             frozen: false,

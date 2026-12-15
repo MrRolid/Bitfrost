@@ -201,6 +201,7 @@ fn rendered(ui: &Ui, strings: &[StringEvent], records: &[FlowRecord]) -> Vec<Str
             gpu_warn: "",
             quality: "",
             mode: "",
+            kiosk: "",
             source: "replay",
             sources: &sources,
             frozen: false,

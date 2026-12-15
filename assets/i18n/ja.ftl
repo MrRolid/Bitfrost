@@ -25,6 +25,10 @@ hud-shown = 表示 1:{ $n }
 hud-shown-ctrl = (SYN/FIN 1:{ $ctrl })
 hud-frozen = 一時停止
 hud-corner-hint = ? = ヘルプ   L = 凡例
+hud-kiosk = KIOSK · { $scene } · { $why }
+kiosk-why-rotation = ローテーション
+kiosk-why-key = キーで選択
+kiosk-why-anomaly = 異常: { $detector }
 state-on = オン
 state-off = オフ
 
@@ -205,6 +209,8 @@ legend-rain-demo-title = DEMO
 legend-rain-demo-body = データは本物のネットワークではなく、内蔵のジェネレーターから来ています。home プロファイル（既定）は約10分のループを再生し、バッジがそのフェーズを示します（例:「DEMO · ポートスキャン」）。演出された攻撃は普通のパケットで、検知器が自力で見つける必要があります。
 legend-quality-title = 品質プリセット
 legend-quality-body = 低・中・高・ウルトラ。上位のプリセットほど実データを多く表示し（サンプリング比が低く、トリグラムの履歴が長い）、より鮮明に描画します（フル解像度、ブルーム。ウルトラは1.5倍で描いて縮小）。データのない効果は追加しません。既定では起動時に計測したGPU時間から選ばれ、フレームレートが30 fps未満のまま続くと1段階下がり、バッジに「低下」と表示されます。設定で固定できます。
+legend-kiosk-title = KIOSK
+legend-kiosk-body = ロビー画面向けのキオスクモード（--kiosk）：表示中のシーンと、それが選ばれた理由。「ローテーション」= 表示時間が過ぎた後のリストの次のシーン（[kiosk] playlist、dwell。データのないシーンは飛ばされます）。「異常: …」= 検出器の警告またはアラートにより、その発生源を強調するシーンに切り替わり、少なくとも anomaly_hold 秒表示されます。ランダムな選択はありません。データがなければ画面は静止します。
 legend-rain-promo-title = PROMO
 legend-rain-promo-body = 動画用のプロモモード:アドレス、機器名、ファイル名をリアルな偽の値に置き換えます。同じ本物の値には、常に同じ偽の値が使われます。
 
@@ -280,10 +286,11 @@ menu-quality-auto = 自動（{ $preset }）
 menu-set-layout = 既定のレイアウト
 menu-set-layout-hint = 画面上のパネル：1、2、1+2、2x2、3x3（実行中はGで切り替え）。
 menu-set-start = 起動時
-menu-set-start-hint = コマンドなしで起動したときの動作：このメニューを表示、デモを開始、またはデフォルトルートのインターフェースでライブキャプチャを開始。
+menu-set-start-hint = コマンドなしで起動したときの動作：このメニューを表示、デモを開始、デフォルトルートのインターフェースでライブキャプチャを開始、またはロビー画面向けのキオスクモード（全画面のライブキャプチャ、キャプチャを開始できない場合はデモ、シーンを順に表示）。
 menu-start-menu = メニューを表示
 menu-start-demo = デモを開始
 menu-start-live = ライブキャプチャを開始
+menu-start-kiosk = キオスクモードで開始
 scheme-ambient = アンビエント
 scheme-ambient-hint = トラフィックの構成とフェーズに従うコード、スループットによる明るさ、発信元による定位（LANは左、インターネットは右）、単発イベントのまばらな音。
 scheme-retro = レトロ端末
@@ -504,6 +511,7 @@ gw-evidence-dhcp = DHCP ルーターオプション
 gw-evidence-arp = ARP
 card-gateway-evidence = 根拠
 help-mode = キャプチャモード: { $mode }。起動オプション: --mode auto | host | mirror、--gateway、--local-net
+help-kiosk = キオスクモード：シーンは [kiosk] のリストに従って切り替わり、異常が起きるとその発生源を示すシーンに切り替わります。F10 / Esc でメニューを開きます。
 pl-rtt-none = RTT –
 pl-status = ホスト { $planets } · RTT あり { $measured } · 彗星 1:{ $n } · { $rate }
 legend-pl-sun-title = 恒星 = このホスト（ミラーポートではゲートウェイ）

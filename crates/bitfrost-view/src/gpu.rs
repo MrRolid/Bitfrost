@@ -823,6 +823,20 @@ pub fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModu
     })
 }
 
+/// Crossfade: `src · c + dst · (1 − c)` with the pass's blend constant c.
+pub const CONSTANT_MIX: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Constant,
+        dst_factor: wgpu::BlendFactor::OneMinusConstant,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Constant,
+        dst_factor: wgpu::BlendFactor::OneMinusConstant,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
 pub const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,

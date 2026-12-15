@@ -20,6 +20,9 @@ system libraries (Vulkan or OpenGL, X11 or Wayland) dynamically.
 ## Files
 
 - `bitfrost.desktop` - desktop entry (plain `bitfrost`: the launcher menu; action "Live Capture").
+- `bitfrost-kiosk.desktop` - autostart example for a lobby screen
+  (`bitfrost --kiosk`; copy to `~/.config/autostart/`, see the README). Not
+  installed by the packages.
 - `bitfrost.svg`, `bitfrost.png` - application icon (original artwork, GPL).
   The PNG is rendered from the SVG with `render-icon.py` (ImageMagick 7).
 - `bitfrost.1` - man page.

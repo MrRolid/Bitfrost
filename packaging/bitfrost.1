@@ -175,6 +175,25 @@ UI language:
 .BR de ,
 .BR zh\-CN ,
 .BR es .
+Default from the config file or the launcher's settings, else the system's
+language
+.RB ( LC_ALL ,
+.BR LC_MESSAGES ,
+.BR LANG ),
+else
+.BR en .
+.TP
+.B \-\-kiosk
+Kiosk mode for a lobby screen: fullscreen without the menu, the pointer
+hidden after a few seconds, the scenes of the
+.B [kiosk]
+playlist in rotation; a new anomaly switches to the scene that shows its
+source. Without a command it captures live on the default-route interface
+(the demo where it cannot); also with
+.BR run ,
+.B demo
+and
+.BR replay .
 .TP
 .BI \-\-layout " layout"
 Panel layout:

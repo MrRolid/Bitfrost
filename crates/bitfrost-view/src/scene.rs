@@ -169,10 +169,12 @@ pub enum Common {
     Camera,
     /// Quality preset badge (rc5).
     Quality,
+    /// Kiosk badge: the scene on screen and why (v0.11).
+    Kiosk,
 }
 
 impl Common {
-    pub const ALL: [Common; 14] = [
+    pub const ALL: [Common; 15] = [
         Common::Ticker,
         Common::ClassBars,
         Common::AnomalyPanel,
@@ -187,6 +189,7 @@ impl Common {
         Common::Notice,
         Common::Camera,
         Common::Quality,
+        Common::Kiosk,
     ];
 }
 
@@ -254,6 +257,7 @@ pub fn panel_items() -> Vec<LegendItem> {
         common_item(Section::Hud, "sound", Icon::Badge("M"), Common::Sound),
         common_item(Section::Panels, "labels", Icon::Badge("Aa"), Common::Labels),
         common_item(Section::Panels, "camera", Icon::Orbit, Common::Camera),
+        common_item(Section::Hud, "kiosk", Icon::Badge("KIOSK"), Common::Kiosk),
     ]
 }
 

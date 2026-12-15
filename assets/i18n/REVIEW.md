@@ -17,6 +17,12 @@ text **changed** (the translations were updated by machine as well).
 | ja | none |
 | zh-CN | none |
 
+## v0.11.0-rc1
+
+Added (8): `help-kiosk`, `hud-kiosk`, `kiosk-why-anomaly`, `kiosk-why-key`, `kiosk-why-rotation`, `legend-kiosk-body`, `legend-kiosk-title`, `menu-start-kiosk`.
+
+Changed (1): `menu-set-start-hint`.
+
 ## v0.10.0-rc9
 
 Added (3): `yg-encrypted`, `yg-encrypted-note`, `yg-no-plain`.

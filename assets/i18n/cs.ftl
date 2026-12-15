@@ -24,6 +24,10 @@ hud-shown = zobrazeno 1:{ $n }
 hud-shown-ctrl = (SYN/FIN 1:{ $ctrl })
 hud-frozen = ZMRAZENO
 hud-corner-hint = ? = nápověda   L = legenda
+hud-kiosk = KIOSK · { $scene } · { $why }
+kiosk-why-rotation = střídání
+kiosk-why-key = zvoleno klávesou
+kiosk-why-anomaly = anomálie: { $detector }
 state-on = zap
 state-off = vyp
 
@@ -208,6 +212,8 @@ legend-rain-demo-title = DEMO
 legend-rain-demo-body = Data pocházejí z vestavěného generátoru, ne ze skutečné sítě. Profil home (výchozí) přehrává smyčku asi deseti minut; odznak jmenuje její fázi, např. „DEMO · skenování portů“. Inscenované útoky jsou obyčejné pakety, které musí detektory najít samy.
 legend-quality-title = Předvolba kvality
 legend-quality-body = Nízká, Střední, Vysoká nebo Ultra. Vyšší předvolby ukazují víc skutečných dat (nižší poměr vzorkování, delší historie trigramů) a kreslí ostřeji (plné rozlišení, bloom; Ultra kreslí v 1,5× a zmenšuje); žádná nepřidává efekt bez dat. Výchozí předvolba se vybere podle času GPU změřeného při startu a sníží se o stupeň, když snímková frekvence zůstane pod 30 fps – odznak pak říká „snížena“. V Nastavení lze předvolbu pevně zvolit.
+legend-kiosk-title = KIOSK
+legend-kiosk-body = Režim kiosku pro obrazovku ve vstupní hale (--kiosk): která scéna je na obrazovce a proč byla zvolena. „střídání“ = další scéna seznamu po uplynutí její doby ([kiosk] playlist, dwell; scéna bez svých dat se přeskočí); „anomálie: …“ = varování nebo poplach detektoru přepnul na scénu, která zvýrazňuje jeho zdroj, a ta zůstane nejméně anomaly_hold sekund. Nic se nevybírá náhodně; bez dat obraz stojí.
 legend-rain-promo-title = PROMO
 legend-rain-promo-body = Promo režim pro videa: adresy, jména zařízení a souborů jsou nahrazené věrohodnými falešnými. Stejná skutečná hodnota má vždy stejnou falešnou.
 
@@ -283,10 +289,11 @@ menu-quality-auto = automaticky ({ $preset })
 menu-set-layout = Výchozí rozvržení
 menu-set-layout-hint = Panely na obrazovce: 1, 2, 1+2, 2x2 nebo 3x3 (za běhu přepíná G).
 menu-set-start = Při startu
-menu-set-start-hint = Co Bitfrost udělá při spuštění bez příkazu: ukáže toto menu, spustí demo, nebo spustí živé zachytávání na rozhraní s výchozí trasou.
+menu-set-start-hint = Co Bitfrost udělá při spuštění bez příkazu: ukáže toto menu, spustí demo, spustí živé zachytávání na rozhraní s výchozí trasou, nebo režim kiosku pro obrazovku ve vstupní hale (živé zachytávání přes celou obrazovku, demo tam, kde zachytávání nejde spustit, scény se střídají).
 menu-start-menu = ukázat menu
 menu-start-demo = spustit demo
 menu-start-live = spustit živé zachytávání
+menu-start-kiosk = spustit režim kiosku
 scheme-ambient = Ambient
 scheme-ambient-hint = Akordy podle mixu provozu a fáze, jas podle propustnosti, stereo podle původu (LAN vlevo, Internet vpravo), řídké tóny z jednotlivých událostí.
 scheme-retro = Retro terminál
@@ -523,6 +530,7 @@ gw-evidence-dhcp = DHCP volba router
 gw-evidence-arp = ARP
 card-gateway-evidence = Důkazy
 help-mode = Režim zachytávání: { $mode }. Volby při startu: --mode auto | host | mirror, --gateway, --local-net
+help-kiosk = Režim kiosku: scény se střídají podle seznamu v [kiosk]; anomálie přepne na scénu, která ukazuje její zdroj. F10 / Esc otevře menu.
 pl-rtt-none = RTT –
 pl-status = hostů { $planets } · s RTT { $measured } · komety 1:{ $n } · { $rate }
 legend-pl-sun-title = Hvězda = tento počítač (zrcadlený port: brána)

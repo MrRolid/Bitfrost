@@ -18,6 +18,7 @@ pub mod hud;
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " beta");
 pub mod i18n;
 pub mod infocard;
+pub mod kiosk;
 pub mod labels;
 pub mod labelstyle;
 pub mod menu;
@@ -126,6 +127,11 @@ pub struct ViewOptions {
     pub state_dir: Option<std::path::PathBuf>,
     /// Why the configured start mode could not start (shown in the menu).
     pub start_error: Option<String>,
+    /// The language was chosen (`--lang`, the config, Settings), not taken
+    /// from the system locale: only then Settings saves it.
+    pub lang_explicit: bool,
+    /// Kiosk mode (`--kiosk`, start mode "kiosk"): the scene rotation.
+    pub kiosk: Option<kiosk::KioskConfig>,
 }
 
 impl Default for ViewOptions {
@@ -157,6 +163,8 @@ impl Default for ViewOptions {
             profile: bitfrost_probe::synth::DemoProfile::Home,
             state_dir: None,
             start_error: None,
+            lang_explicit: false,
+            kiosk: None,
         }
     }
 }
@@ -303,6 +311,8 @@ pub struct Viewer {
     quit: bool,
     settings_dirty: bool,
     pub present_mode: String,
+    /// Kiosk mode: the scene rotation of the active panel.
+    pub kiosk: Option<kiosk::Director>,
 }
 
 impl Viewer {
@@ -411,7 +421,21 @@ impl Viewer {
             quit: false,
             settings_dirty: false,
             present_mode: String::from("offscreen"),
+            kiosk: None,
         };
+        if let Some(cfg) = v.opts.kiosk.clone() {
+            // The first panel (created below) starts on the playlist's
+            // first scene.
+            let d = kiosk::Director::new(cfg, 0.0);
+            match v.layout_cfg.panes.first_mut() {
+                Some(p) => p.scene = d.scene,
+                None => v.layout_cfg.panes.push(panel::PaneConfig {
+                    source: None,
+                    scene: d.scene,
+                }),
+            }
+            v.kiosk = Some(d);
+        }
         v.shared.set_preset(v.qauto.preset);
         v.menu.state_dir = v.opts.state_dir.clone();
         v.menu.error = v.opts.start_error.clone();
@@ -513,6 +537,7 @@ impl Viewer {
         }
         for (i, p) in self.panels.iter_mut().enumerate() {
             if !place.iter().any(|(j, _)| *j == i) && !p.renderer.released() {
+                p.fade_from = None;
                 p.renderer.release_targets(&self.ctx);
             }
         }
@@ -545,6 +570,7 @@ impl Viewer {
     /// loop.
     fn degrade(&mut self) {
         for p in &mut self.panels {
+            p.fade_from = None;
             p.renderer.release_targets(&self.ctx);
         }
         gpu::collect(&self.ctx.device, &self.ctx.queue);
@@ -657,6 +683,7 @@ impl Viewer {
     pub fn ui_settings(&self) -> menu::UiSettings {
         menu::UiSettings {
             lang: self.ui.i18n.lang(),
+            lang_set: self.opts.lang_explicit,
             privacy: self.ui.privacy,
             scheme: self.audio.scheme(),
             volume: self.audio.volume(),
@@ -752,6 +779,7 @@ impl Viewer {
                     .position(|&l| l == self.ui.i18n.lang())
                     .unwrap_or(0);
                 let n = all.len();
+                self.opts.lang_explicit = true;
                 self.set_lang(all[if fwd { (i + 1) % n } else { (i + n - 1) % n }]);
             }
             SetKey::Privacy => {
@@ -1055,7 +1083,10 @@ impl Viewer {
                 self.show_legend = !self.show_legend;
                 self.show_help = false;
             }
-            Action::NextLanguage => self.set_lang(self.ui.i18n.lang().next()),
+            Action::NextLanguage => {
+                self.opts.lang_explicit = true;
+                self.set_lang(self.ui.i18n.lang().next());
+            }
             Action::NextLayout => {
                 self.preset = self.preset.next();
                 self.zoomed = false;
@@ -1089,15 +1120,7 @@ impl Viewer {
             Action::Scene(n) => match SceneKind::from_key(n) {
                 Some(kind) => {
                     let i = self.active;
-                    if self.panels[i].scene.kind() != kind {
-                        let (pr, sel) = (self.opts.privacy, self.selected);
-                        let panel = &mut self.panels[i];
-                        panel.set_scene(&self.ctx, kind);
-                        panel_privacy(panel, pr);
-                        if let SceneImpl::Trigram(t) = &mut panel.scene {
-                            t.flow = sel;
-                        }
-                    }
+                    self.switch_scene(i, kind, false);
                     let name = self.scene_name(kind);
                     self.toast(
                         self.ui
@@ -1173,6 +1196,48 @@ impl Viewer {
             Action::VolumeDown => self.audio.step_volume(-0.1),
         }
         true
+    }
+
+    /// Put `kind` into panel `i` (nothing when it is there already);
+    /// `fade`: crossfade from the old scene's last frame (kiosk).
+    fn switch_scene(&mut self, i: usize, kind: SceneKind, fade: bool) {
+        if self.panels[i].scene.kind() == kind {
+            return;
+        }
+        let (pr, sel, clock) = (self.opts.privacy, self.selected, self.sim_wall);
+        let panel = &mut self.panels[i];
+        let old = panel.set_scene(&self.ctx, kind);
+        if fade && !old.released() {
+            panel.fade_from = Some((old, clock));
+        }
+        panel_privacy(panel, pr);
+        if let SceneImpl::Trigram(t) = &mut panel.scene {
+            t.flow = sel;
+        }
+    }
+
+    /// The kiosk line of the HUD: "KIOSK · Planetarium · rotation".
+    fn kiosk_text(&self) -> String {
+        let Some(d) = &self.kiosk else {
+            return String::new();
+        };
+        let why = match d.why {
+            kiosk::Why::Rotation => self.ui.t("kiosk-why-rotation"),
+            kiosk::Why::Key => self.ui.t("kiosk-why-key"),
+            kiosk::Why::Anomaly(det) => {
+                let name = self.ui.t(&format!("watch-det-{}", det.key()));
+                self.ui
+                    .ta("kiosk-why-anomaly", &[("detector", name.as_str().into())])
+            }
+        };
+        let scene = self.scene_name(d.scene);
+        self.ui.ta(
+            "hud-kiosk",
+            &[
+                ("scene", scene.as_str().into()),
+                ("why", why.as_str().into()),
+            ],
+        )
     }
 
     /// Panel under window pixel (x, y).
@@ -1463,6 +1528,40 @@ impl Viewer {
             self.alert_glitch = (self.alert_glitch - dt as f32 * 1.8).max(0.0);
             self.audio.tick(now);
             self.hud.tick(dt);
+        }
+        let mut kiosk_switch = None;
+        if !frozen && let Some(d) = &mut self.kiosk {
+            // A scene chosen outside the rotation (scene key, `[layout]`
+            // reload) counts as chosen with a key: the dwell restarts.
+            if let Some(p) = self.panels.first()
+                && p.scene.kind() != d.scene
+            {
+                d.key(p.scene.kind(), now);
+            }
+            d.observe(
+                now,
+                kiosk::Input {
+                    any: !self.events.is_empty(),
+                    packets: self.events.iter().any(|e| !e.is_disk()),
+                    dns: !self.dns.is_empty(),
+                    payload: !self.payloads.is_empty(),
+                },
+            );
+            for s in &self.hud_strings {
+                if s.kind == StrKind::Anomaly
+                    && let Some(n) = watch::decode(&s.text)
+                {
+                    d.anomaly(n.det, n.sev, n.new, now);
+                }
+            }
+            // Behind the menu the screen does not change.
+            if !self.menu.open {
+                kiosk_switch = d.step(now);
+            }
+        }
+        if let Some((kind, why)) = kiosk_switch {
+            log::info!("kiosk: {} ({why:?})", kind.id());
+            self.switch_scene(0, kind, true);
         }
         if clock - self.last_touch >= 1.0 {
             self.last_touch = clock;
@@ -1858,6 +1957,7 @@ impl Viewer {
         let quality_badge = self.quality_badge();
         // The capture mode and why it was chosen (not for the demo).
         let mode_line = self.hosts.mode_text(&self.ui);
+        let kiosk_line = self.kiosk_text();
         let source_line = if self.demo_source {
             feed.name.clone()
         } else {
@@ -1869,6 +1969,7 @@ impl Viewer {
             quality: &quality_badge,
             source: &source_line,
             mode: &mode_line,
+            kiosk: &kiosk_line,
             sources: &source_names,
             frozen,
             flows,
@@ -1949,8 +2050,21 @@ impl Viewer {
                 renderer,
                 scene,
                 vp,
+                fade_from,
                 ..
             } = p;
+            // Kiosk crossfade: the old scene's last frame, the new scene
+            // mixed over it.
+            let t = fade_from.as_ref().map_or(1.0, |(_, at)| {
+                ((clock - at) / kiosk::FADE_S).clamp(0.0, 1.0)
+            });
+            if t >= 1.0 {
+                *fade_from = None;
+            }
+            if let Some((old, _)) = fade_from {
+                old.encode_last_frame(&mut encoder, target, *vp);
+            }
+            renderer.opacity = t as f32;
             renderer.encode(&mut encoder, target, *vp, scene.draw3d());
         }
         self.overlay.encode(&mut encoder, target);

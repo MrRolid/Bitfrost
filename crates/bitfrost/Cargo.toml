@@ -45,7 +45,7 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Message box for fatal errors, attaching to the parent console.
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 # .deb package (cargo-deb): `cargo deb -p bitfrost`. Asset sources are
 # relative to this directory; the release workflow sets --deb-version.

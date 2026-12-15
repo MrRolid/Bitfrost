@@ -1,5 +1,6 @@
 [general]
-language = "en"           # en | cs | ja | de | zh-CN | es (F2 switches)
+# language = "en"         # en | cs | ja | de | zh-CN | es (F2 switches);
+                          # without it: the system's language, else English
 autopilot = false
 profile = "auto"          # auto | full | lite
 
@@ -118,6 +119,16 @@ watch = []                 # MACs or names; empty = every known device
 # card, the anomaly panel and `bitfrost watch`. In the window, press N in the
 # info card of a LAN device to name it (live capture saves that name in the
 # known-devices file). Promo shows fake names, stealth hides them.
+[kiosk]
+# Kiosk mode (--kiosk, or Settings -> start mode "kiosk"): a lobby screen.
+# The scenes take turns in this order; a scene with nothing to show (e.g.
+# yggdrasil without plain DNS) is skipped while empty. Scene names: rain,
+# waterfall, trigram, planetarium, collider, yggdrasil, flocks, topology.
+playlist = ["rain", "planetarium", "topology", "yggdrasil", "flocks"]
+dwell = 90                # seconds per playlist scene (at least 5)
+anomaly_hold = 60         # a new anomaly switches to the scene that shows its
+                          # source and keeps it at least this many seconds
+
 [devices]
 "02:00:00:00:00:01" = "Living room TV"
 "02:00:00:00:00:02" = "Kids tablet"
