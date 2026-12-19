@@ -103,6 +103,8 @@ pub struct FrameParams<'a> {
     pub waves: &'a WavesGpu,
     pub text: &'a [TextItem],
     pub camera: CameraGpu,
+    /// Output brightness (kiosk quiet hours; 1 = normal).
+    pub brightness: f32,
 }
 
 /// What a panel's scene adds to the scene and pick passes.
@@ -1386,6 +1388,8 @@ impl Renderer {
             crt: p.post.crt as u32 as f32,
             chroma: p.post.chroma as u32 as f32,
             trails_on: p.post.trails as u32 as f32,
+            brightness: p.brightness.clamp(0.0, 1.0),
+            _pad: [0.0; 3],
             bg: [0.0015, 0.0045, 0.0025, 0.0],
         };
         q.write_buffer(&self.post_buf, 0, bytemuck::bytes_of(&post));

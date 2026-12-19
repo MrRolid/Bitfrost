@@ -1260,6 +1260,23 @@ impl Yggdrasil {
         self.nodes.values().filter(|n| n.local).count()
     }
 
+    /// Where the leaf of a flow's name hangs now, for the kiosk director
+    /// camera (the tree has names, not hosts); None when the name has no
+    /// leaf drawn.
+    pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<Vec3> {
+        let crate::kiosk_cam::Subject::Flow {
+            name: Some(name), ..
+        } = s
+        else {
+            return None;
+        };
+        let name = path(name).pop()?;
+        self.drawn_leaves()
+            .find(|(k, _)| **k == name)
+            .map(|(_, n)| self.leaf_pos(n))
+            .filter(|p| p.is_finite())
+    }
+
     /// Hash of a node (tests: layout is a function of the name).
     pub fn position(&self, name: &str) -> Option<Vec3> {
         self.nodes.get(name).map(|n| {

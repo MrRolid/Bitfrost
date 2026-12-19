@@ -1597,6 +1597,36 @@ impl Topology {
         self.group_by
     }
 
+    /// Where a host or a flow's far (else near) end is drawn now, for the
+    /// kiosk director camera; None when it is not on the map or sampled
+    /// out.
+    pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<Vec3> {
+        use crate::kiosk_cam::Subject;
+        let drawn = |k: &NodeKey| -> Option<Vec3> {
+            let i = self.nodes.keys().position(|x| x == k)?;
+            let n = &self.nodes[k];
+            let shown = i % self.host_n == 0 || self.always_drawn(n) || self.is_gateway(k, n);
+            (shown && n.placed && n.pos.is_finite()).then_some(n.pos)
+        };
+        let by_ip = |ip: &Option<([u8; 16], bool)>| {
+            ip.as_ref().and_then(|(a, v6)| drawn(&NodeKey::Ip(*a, *v6)))
+        };
+        match s {
+            Subject::Host { ip, mac } => by_ip(ip).or_else(|| {
+                let m = (*mac)?;
+                drawn(&NodeKey::Mac(m)).or_else(|| {
+                    let k = self
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.mac == Some(m))
+                        .map(|(k, _)| *k)?;
+                    drawn(&k)
+                })
+            }),
+            Subject::Flow { far, near, .. } => by_ip(far).or_else(|| by_ip(near)),
+        }
+    }
+
     // --- test access ---
 
     /// (key, side, idle) of every node.

@@ -607,12 +607,57 @@ Switches are a short crossfade, and the HUD says what is on screen and why:
 A scene key (`1`–`8`) still picks a scene; the rotation goes on after the
 dwell time.
 
+**Director camera.** In the 3D scenes (planetarium, topology map,
+Yggdrasil, flocks, trigram cube) the camera moves only toward real things:
+
+- the source of the current anomaly – the scanner, the new device, the
+  rogue DHCP server, the ARP poisoner (by its MAC); for a SYN flood or an
+  RST storm, which name no culprit, the flow that carried the most marked
+  packets – followed for 20 s;
+- otherwise the busiest flow of the last 10 s, when it stands out (at least
+  a quarter of the bytes and about 10 kB/s); another flow takes over only
+  with 1.5 times its bytes;
+- otherwise the calm overview of the whole scene, where the camera stands
+  still. Nothing moves the camera at random, and without traffic it never
+  moves.
+
+Moves are slow glides (readable from across a room) and every subject is
+held at least 12 s. The HUD badge says what the camera follows:
+"KIOSK · Planetarium · anomaly: Port scan · following: Port scan source",
+"following: busiest flow" or "overview". A subject the scene does not draw
+– a host sampled out, a name the DNS tree has not grown, or the trigram
+cube, which has bytes but no hosts at a place – leaves the camera on the
+overview, and the badge says so.
+
+**Quiet hours.** From 22:00 to 07:00 local time (`quiet_hours`, an empty
+string turns them off) the whole picture dims to 30 % of its light
+(`quiet_brightness`) and the sound is muted; the badge adds "quiet hours".
+An anomaly still shows: it brings full brightness back for its hold, then
+the screen dims again. The sound stays muted all night; `M` still decides
+whether it plays in the day.
+
+**Burn-in protection.** A lobby screen runs for days, so the whole HUD
+moves by a few pixels every 3 minutes along a slow ring (27 minutes a
+cycle; the first 3 minutes are unshifted), and a HUD box whose text has not
+changed for 10 minutes dims slightly until it changes. This is screen
+care, not data, and the legend says so. The scene labels keep out of the
+shifted boxes.
+
 ```toml
 [kiosk]
 playlist = ["rain", "planetarium", "topology", "yggdrasil", "flocks"]
-dwell = 90          # seconds per playlist scene
-anomaly_hold = 60   # an anomaly keeps its scene at least this long
+dwell = 90                    # seconds per playlist scene
+anomaly_hold = 60             # an anomaly keeps its scene at least this long
+director_camera = true        # false: the camera only frames the whole scene
+quiet_hours = "22:00-07:00"   # local time; "" = never quiet
+quiet_brightness = 0.3        # share of the light in quiet hours (0.05–1)
 ```
+
+All of it is also in the menu: Settings → Kiosk mode (the scenes in the
+rotation, time per scene, anomaly hold, director camera, quiet hours from /
+until, quiet brightness). A running kiosk takes the changes at once; they
+are saved to `settings.toml` once changed there, and then win over
+`[kiosk]` in the config.
 
 To start it at login on a Linux desktop, put this file (it is also in the
 repository as [`packaging/bitfrost-kiosk.desktop`](packaging/bitfrost-kiosk.desktop))

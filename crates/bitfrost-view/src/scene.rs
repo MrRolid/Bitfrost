@@ -171,10 +171,17 @@ pub enum Common {
     Quality,
     /// Kiosk badge: the scene on screen and why (v0.11).
     Kiosk,
+    /// Kiosk director camera: what it follows (v0.11).
+    KioskCamera,
+    /// Kiosk quiet hours: dimmed, muted (screen care, v0.11).
+    QuietHours,
+    /// Burn-in protection: the HUD shifts, unchanged boxes dim (screen
+    /// care, v0.11).
+    BurnIn,
 }
 
 impl Common {
-    pub const ALL: [Common; 15] = [
+    pub const ALL: [Common; 18] = [
         Common::Ticker,
         Common::ClassBars,
         Common::AnomalyPanel,
@@ -190,6 +197,9 @@ impl Common {
         Common::Camera,
         Common::Quality,
         Common::Kiosk,
+        Common::KioskCamera,
+        Common::QuietHours,
+        Common::BurnIn,
     ];
 }
 
@@ -258,6 +268,19 @@ pub fn panel_items() -> Vec<LegendItem> {
         common_item(Section::Panels, "labels", Icon::Badge("Aa"), Common::Labels),
         common_item(Section::Panels, "camera", Icon::Orbit, Common::Camera),
         common_item(Section::Hud, "kiosk", Icon::Badge("KIOSK"), Common::Kiosk),
+        common_item(
+            Section::Panels,
+            "kiosk-camera",
+            Icon::Orbit,
+            Common::KioskCamera,
+        ),
+        common_item(
+            Section::Hud,
+            "quiet",
+            Icon::Badge("30 %"),
+            Common::QuietHours,
+        ),
+        common_item(Section::Hud, "burnin", Icon::Frame, Common::BurnIn),
     ]
 }
 

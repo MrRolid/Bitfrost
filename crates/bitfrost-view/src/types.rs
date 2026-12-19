@@ -92,6 +92,9 @@ pub struct PostGpu {
     pub crt: f32,
     pub chroma: f32,
     pub trails_on: f32,
+    /// Output brightness (kiosk quiet hours; 1 = normal).
+    pub brightness: f32,
+    pub _pad: [f32; 3],
     pub bg: [f32; 4],
 }
 
@@ -165,7 +168,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<SparkGpu>(), 48);
         assert_eq!(std::mem::size_of::<TextItem>(), 48);
         assert_eq!(std::mem::size_of::<GlobalsGpu>(), 48 + 256 + 64 + 16);
-        assert_eq!(std::mem::size_of::<PostGpu>(), 64);
+        assert_eq!(std::mem::size_of::<PostGpu>(), 80);
         assert_eq!(std::mem::size_of::<WavesGpu>(), 16 + 128);
     }
 }

@@ -72,6 +72,39 @@ pub fn system() -> Lang {
     }
 }
 
+/// Local time of day in minutes after midnight (kiosk quiet hours); None
+/// when the system cannot say.
+pub fn local_minutes() -> Option<u16> {
+    #[cfg(windows)]
+    {
+        // SAFETY: fills the given SYSTEMTIME with the local time.
+        let t = unsafe {
+            let mut t = std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>();
+            windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+            t
+        };
+        (t.wHour < 24 && t.wMinute < 60).then_some(t.wHour * 60 + t.wMinute)
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: time() with a null pointer only returns the time;
+        // localtime_r fills the given struct and returns null on failure.
+        unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            let mut tm = std::mem::zeroed::<libc::tm>();
+            if libc::localtime_r(&now, &mut tm).is_null() {
+                return None;
+            }
+            let (h, m) = (tm.tm_hour, tm.tm_min);
+            ((0..24).contains(&h) && (0..60).contains(&m)).then_some((h * 60 + m) as u16)
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        None
+    }
+}
+
 /// `--lang`, else the config / Settings, else the system: the language
 /// and whether it was chosen (only a chosen one is saved by Settings).
 pub fn resolve(flag: Option<Lang>, config: Option<Lang>) -> (Lang, bool) {

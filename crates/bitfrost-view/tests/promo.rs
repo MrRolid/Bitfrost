@@ -208,6 +208,8 @@ fn rendered(ui: &Ui, strings: &[StringEvent], records: &[FlowRecord]) -> Vec<Str
             quality: "",
             mode: "",
             kiosk: "",
+            burn: None,
+            brightness: 1.0,
             source: "replay",
             sources: &sources,
             frozen: false,

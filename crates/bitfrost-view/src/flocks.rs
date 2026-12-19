@@ -941,6 +941,30 @@ impl Flocks {
         self.bird_n as u32
     }
 
+    /// Where a flow's bird or a host's predator flies now, for the kiosk
+    /// director camera; None when it is not in the sky or sampled out.
+    pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<Vec3> {
+        use crate::kiosk_cam::Subject;
+        let n = self.bird_n.max(1);
+        let bird = |key: &Key| -> Option<Vec3> {
+            let i = self.birds.keys().position(|k| k == key)?;
+            let b = &self.birds[key];
+            (i % n == 0 && b.ended.is_none() && b.pos.is_finite()).then_some(b.pos)
+        };
+        let predator = |ip: &Option<([u8; 16], bool)>, mac: &Option<[u8; 6]>| {
+            ip.and_then(|(a, v6)| self.predators.get(&PredKey::Ip(a, v6)))
+                .or_else(|| mac.and_then(|m| self.predators.get(&PredKey::Mac(m))))
+                .map(|p| p.pos)
+                .filter(|p| p.is_finite())
+        };
+        match s {
+            Subject::Flow { key, far, near, .. } => bird(key)
+                .or_else(|| predator(far, &None))
+                .or_else(|| predator(near, &None)),
+            Subject::Host { ip, mac } => predator(ip, mac),
+        }
+    }
+
     /// (position, velocity, class, landing) of every bird (tests).
     pub fn birds(&self) -> Vec<(Vec3, Vec3, VisualClass, bool)> {
         self.birds

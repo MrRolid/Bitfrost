@@ -80,6 +80,109 @@ impl StartMode {
     }
 }
 
+/// Kiosk page: one step of a kiosk setting (`fwd`: right / Enter).
+/// Values set in the config between two steps go to the next step.
+pub fn step_kiosk(k: &mut crate::kiosk::KioskConfig, key: SetKey, fwd: bool) {
+    use crate::kiosk::QuietHours;
+    fn step_list(cur: f64, list: &[f64], fwd: bool) -> f64 {
+        if fwd {
+            list.iter()
+                .copied()
+                .find(|&x| x > cur + 1e-6)
+                .unwrap_or(list[0])
+        } else {
+            list.iter()
+                .rev()
+                .copied()
+                .find(|&x| x < cur - 1e-6)
+                .unwrap_or(list[list.len() - 1])
+        }
+    }
+    const HALF_HOURS: u16 = 48;
+    let half = |m: u16, fwd: bool| -> u16 {
+        let i = m / 30;
+        let j = if fwd { i + 1 } else { i + HALF_HOURS - 1 };
+        (j % HALF_HOURS) * 30
+    };
+    match key {
+        SetKey::KioskScene(kind) => {
+            if let Some(i) = k.playlist.iter().position(|&p| p == kind) {
+                // The playlist keeps at least one scene.
+                if k.playlist.len() > 1 {
+                    k.playlist.remove(i);
+                }
+            } else {
+                k.playlist.push(kind);
+            }
+        }
+        SetKey::KioskDwell => {
+            k.dwell_s = step_list(
+                k.dwell_s,
+                &[30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0, 600.0],
+                fwd,
+            )
+        }
+        SetKey::KioskHold => {
+            k.anomaly_hold_s = step_list(
+                k.anomaly_hold_s,
+                &[0.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0],
+                fwd,
+            )
+        }
+        SetKey::KioskCamera => k.director_camera = !k.director_camera,
+        SetKey::KioskQuietFrom => {
+            // off → 00:00 → … → 23:30 → off (backwards the other way).
+            k.quiet_hours = match k.quiet_hours {
+                None => {
+                    let start = if fwd { 0 } else { 23 * 60 + 30 };
+                    let q = QuietHours::DEFAULT;
+                    let end = if q.end == start {
+                        half(start, true)
+                    } else {
+                        q.end
+                    };
+                    Some(QuietHours { start, end })
+                }
+                Some(q) => {
+                    let wraps = if fwd {
+                        q.start / 30 == HALF_HOURS - 1
+                    } else {
+                        q.start == 0
+                    };
+                    if wraps {
+                        None
+                    } else {
+                        let mut start = half(q.start, fwd);
+                        if start == q.end {
+                            start = half(start, fwd);
+                        }
+                        Some(QuietHours { start, end: q.end })
+                    }
+                }
+            };
+        }
+        SetKey::KioskQuietUntil => {
+            if let Some(q) = &mut k.quiet_hours {
+                let mut end = half(q.end, fwd);
+                if end == q.start {
+                    end = half(end, fwd);
+                }
+                q.end = end;
+            }
+        }
+        SetKey::KioskBrightness => {
+            let tenths = (k.quiet_brightness * 10.0).round() as i32;
+            let next = if fwd {
+                tenths % 10 + 1
+            } else {
+                (tenths + 8) % 10 + 1
+            };
+            k.quiet_brightness = next as f32 / 10.0;
+        }
+        _ => {}
+    }
+}
+
 pub fn profile_id(p: DemoProfile) -> &'static str {
     match p {
         DemoProfile::Home => "home",
@@ -103,6 +206,11 @@ pub struct UiSettings {
     pub layout: Layout,
     pub start: StartMode,
     pub profile: DemoProfile,
+    /// Kiosk mode (the Kiosk page).
+    pub kiosk: crate::kiosk::KioskConfig,
+    /// The kiosk settings were changed in the menu (only then saved, so a
+    /// hand-written `[kiosk]` in the config is not frozen).
+    pub kiosk_set: bool,
 }
 
 /// A network interface for the live picker.
@@ -136,6 +244,8 @@ pub enum Page {
     /// One device of the Devices list.
     Device(usize),
     About,
+    /// Settings → Kiosk mode.
+    Kiosk,
 }
 
 /// A Settings row.
@@ -148,6 +258,15 @@ pub enum SetKey {
     Quality,
     Layout,
     Start,
+    /// Kiosk page: a scene in or out of the playlist.
+    KioskScene(crate::panel::SceneKind),
+    KioskDwell,
+    KioskHold,
+    KioskCamera,
+    /// Quiet hours: start (one step past 23:30 is "off") and end.
+    KioskQuietFrom,
+    KioskQuietUntil,
+    KioskBrightness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,7 +506,7 @@ pub struct Menu {
     pub open: bool,
     page: Page,
     /// Selected row per page (Device pages share one).
-    sel: [usize; 8],
+    sel: [usize; 9],
     /// First visible row of long lists (devices, interfaces).
     scroll: usize,
     edit: Option<(Edit, String)>,
@@ -420,6 +539,7 @@ fn page_slot(p: Page) -> usize {
         Page::Devices => 5,
         Page::Device(_) => 6,
         Page::About => 7,
+        Page::Kiosk => 8,
     }
 }
 
@@ -445,7 +565,7 @@ impl Menu {
         Menu {
             open: false,
             page: Page::Main,
-            sel: [0; 8],
+            sel: [0; 9],
             scroll: 0,
             edit: None,
             replay_path: String::new(),
@@ -513,6 +633,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::Device(_) => Some(Page::Devices),
+            Page::Kiosk => Some(Page::Settings),
             _ => Some(Page::Main),
         }
     }
@@ -663,6 +784,84 @@ impl Menu {
                         .value(ui.t(&format!("menu-start-{}", s.start.id())))
                         .hint(ui.t("menu-set-start-hint")),
                 );
+                v.push(
+                    Row::new(ui.t("menu-kiosk"), Act::Go(Page::Kiosk))
+                        .hint(ui.t("menu-kiosk-hint")),
+                );
+                v.push(Row::new(ui.t("menu-back"), Act::Back));
+            }
+            Page::Kiosk => {
+                let k = &s.kiosk;
+                let yes_no = |b: bool| ui.t(if b { "menu-kiosk-in" } else { "menu-kiosk-out" });
+                for kind in crate::panel::SceneKind::ALL {
+                    let pos = k.playlist.iter().position(|&p| p == kind);
+                    let value = match pos {
+                        Some(i) => format!("{} · {}", yes_no(true), i + 1),
+                        None => yes_no(false),
+                    };
+                    v.push(
+                        Row::new(
+                            ui.ta(
+                                "menu-kiosk-scene",
+                                &[("scene", ui.t(kind.name_key()).as_str().into())],
+                            ),
+                            Act::Set(SetKey::KioskScene(kind)),
+                        )
+                        .value(value)
+                        .hint(ui.t("menu-kiosk-scene-hint")),
+                    );
+                }
+                let secs =
+                    |x: f64| ui.ta("menu-kiosk-seconds", &[("s", (x.round() as u32).into())]);
+                v.push(
+                    Row::new(ui.t("menu-kiosk-dwell"), Act::Set(SetKey::KioskDwell))
+                        .value(secs(k.dwell_s))
+                        .hint(ui.t("menu-kiosk-dwell-hint")),
+                );
+                v.push(
+                    Row::new(ui.t("menu-kiosk-hold"), Act::Set(SetKey::KioskHold))
+                        .value(secs(k.anomaly_hold_s))
+                        .hint(ui.t("menu-kiosk-hold-hint")),
+                );
+                v.push(
+                    Row::new(ui.t("menu-kiosk-camera"), Act::Set(SetKey::KioskCamera))
+                        .value(ui.t(if k.director_camera {
+                            "state-on"
+                        } else {
+                            "state-off"
+                        }))
+                        .hint(ui.t("menu-kiosk-camera-hint")),
+                );
+                let hm = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
+                v.push(
+                    Row::new(
+                        ui.t("menu-kiosk-quiet-from"),
+                        Act::Set(SetKey::KioskQuietFrom),
+                    )
+                    .value(match k.quiet_hours {
+                        Some(q) => hm(q.start),
+                        None => ui.t("state-off"),
+                    })
+                    .hint(ui.t("menu-kiosk-quiet-hint")),
+                );
+                if let Some(q) = k.quiet_hours {
+                    v.push(
+                        Row::new(
+                            ui.t("menu-kiosk-quiet-until"),
+                            Act::Set(SetKey::KioskQuietUntil),
+                        )
+                        .value(hm(q.end))
+                        .hint(ui.t("menu-kiosk-quiet-hint")),
+                    );
+                    v.push(
+                        Row::new(
+                            ui.t("menu-kiosk-brightness"),
+                            Act::Set(SetKey::KioskBrightness),
+                        )
+                        .value(format!("{:.0} %", k.quiet_brightness * 100.0))
+                        .hint(ui.t("menu-kiosk-brightness-hint")),
+                    );
+                }
                 v.push(Row::new(ui.t("menu-back"), Act::Back));
             }
             Page::Devices => {
@@ -1149,6 +1348,7 @@ impl Menu {
                 Page::Devices => ui.t("menu-devices"),
                 Page::Device(_) => ui.t("menu-device-title"),
                 Page::About => ui.t("menu-about"),
+                Page::Kiosk => ui.t("menu-kiosk"),
                 Page::Main => String::new(),
             };
             out.text(atlas, x0, y, fs * 1.1, accent, &title);
@@ -1422,7 +1622,74 @@ mod tests {
             layout: Layout::One,
             start: StartMode::Menu,
             profile: DemoProfile::Home,
+            kiosk: crate::kiosk::KioskConfig::default(),
+            kiosk_set: false,
         }
+    }
+
+    #[test]
+    fn kiosk_settings_step_and_keep_a_scene() {
+        use crate::kiosk::{KioskConfig, QuietHours};
+        use crate::panel::SceneKind;
+        let mut k = KioskConfig::default();
+        // Scenes in and out; the last one stays.
+        step_kiosk(&mut k, SetKey::KioskScene(SceneKind::Trigram), true);
+        assert_eq!(k.playlist.last(), Some(&SceneKind::Trigram));
+        for s in SceneKind::ALL {
+            if k.playlist.contains(&s) {
+                step_kiosk(&mut k, SetKey::KioskScene(s), true);
+            }
+        }
+        // Removed in key order: the last scene asked stays.
+        assert_eq!(k.playlist, [SceneKind::Topology]);
+        // Times step through their lists and wrap; a value between two
+        // steps goes to the next one.
+        step_kiosk(&mut k, SetKey::KioskDwell, true);
+        assert_eq!(k.dwell_s, 120.0);
+        k.dwell_s = 100.0;
+        step_kiosk(&mut k, SetKey::KioskDwell, false);
+        assert_eq!(k.dwell_s, 90.0);
+        k.dwell_s = 600.0;
+        step_kiosk(&mut k, SetKey::KioskDwell, true);
+        assert_eq!(k.dwell_s, 30.0);
+        step_kiosk(&mut k, SetKey::KioskHold, false);
+        assert_eq!(k.anomaly_hold_s, 45.0);
+        step_kiosk(&mut k, SetKey::KioskCamera, true);
+        assert!(!k.director_camera);
+        // Quiet hours in half hours; past 23:30 they are off, and on again.
+        step_kiosk(&mut k, SetKey::KioskQuietFrom, true);
+        assert_eq!(
+            k.quiet_hours,
+            Some(QuietHours {
+                start: 22 * 60 + 30,
+                end: 7 * 60
+            })
+        );
+        for _ in 0..3 {
+            step_kiosk(&mut k, SetKey::KioskQuietFrom, true);
+        }
+        assert_eq!(k.quiet_hours, None);
+        step_kiosk(&mut k, SetKey::KioskQuietFrom, true);
+        assert_eq!(
+            k.quiet_hours,
+            Some(QuietHours {
+                start: 0,
+                end: 7 * 60
+            })
+        );
+        step_kiosk(&mut k, SetKey::KioskQuietUntil, false);
+        assert_eq!(k.quiet_hours.unwrap().end, 6 * 60 + 30);
+        // The end never equals the start.
+        k.quiet_hours = Some(QuietHours { start: 60, end: 30 });
+        step_kiosk(&mut k, SetKey::KioskQuietUntil, true);
+        assert_eq!(k.quiet_hours.unwrap().end, 90);
+        step_kiosk(&mut k, SetKey::KioskBrightness, true);
+        assert!((k.quiet_brightness - 0.4).abs() < 1e-6);
+        k.quiet_brightness = 1.0;
+        step_kiosk(&mut k, SetKey::KioskBrightness, true);
+        assert!((k.quiet_brightness - 0.1).abs() < 1e-6);
+        step_kiosk(&mut k, SetKey::KioskBrightness, false);
+        assert!((k.quiet_brightness - 1.0).abs() < 1e-6);
     }
 
     #[test]

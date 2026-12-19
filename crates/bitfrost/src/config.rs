@@ -36,6 +36,8 @@ pub struct Config {
     pub profile: Option<bitfrost_probe::synth::DemoProfile>,
     /// `[kiosk]`: the scene rotation of kiosk mode.
     pub kiosk: KioskConfig,
+    /// `settings.toml` had a `[kiosk]` (saved from the Kiosk page).
+    pub kiosk_set: bool,
 }
 
 /// `[view] quality` / `--quality`: automatic or a fixed preset.
@@ -79,6 +81,8 @@ pub struct MenuSettings {
     pub layout: Option<bitfrost_view::panel::Preset>,
     pub start: Option<bitfrost_view::menu::StartMode>,
     pub profile: Option<bitfrost_probe::synth::DemoProfile>,
+    /// `[kiosk]` as saved from the Kiosk page (only once changed there).
+    pub kiosk: Option<toml::Table>,
 }
 
 /// Read `settings.toml`; a bad value is skipped with a warning (the file
@@ -93,6 +97,16 @@ pub fn parse_settings(text: &str) -> MenuSettings {
         }
     };
     for (k, v) in &root {
+        if k == "kiosk" {
+            // Checked here, applied over the config's `[kiosk]` later.
+            let mut t = toml::Table::new();
+            t.insert(k.clone(), v.clone());
+            match parse_kiosk(&t) {
+                Ok(_) => s.kiosk = Some(t),
+                Err(e) => log::warn!("settings.toml: ignored [kiosk]: {e:#}"),
+            }
+            continue;
+        }
         let text = v.as_str().map(str::to_string);
         let ok = match (k.as_str(), &text) {
             ("language", Some(t)) => Lang::parse(t).map(|x| s.lang = Some(x)).is_some(),
@@ -142,11 +156,27 @@ pub fn format_settings(s: &bitfrost_view::menu::UiSettings) -> String {
     } else {
         String::new()
     };
+    let kiosk = if s.kiosk_set {
+        let k = &s.kiosk;
+        let list: Vec<String> = k.playlist.iter().map(|p| format!("\"{}\"", p.id())).collect();
+        format!(
+            "\n[kiosk]\nplaylist = [{}]\ndwell = {}\nanomaly_hold = {}\n\
+             director_camera = {}\nquiet_hours = \"{}\"\nquiet_brightness = {:.2}\n",
+            list.join(", "),
+            k.dwell_s,
+            k.anomaly_hold_s,
+            k.director_camera,
+            bitfrost_view::kiosk::quiet_text(k.quiet_hours),
+            k.quiet_brightness,
+        )
+    } else {
+        String::new()
+    };
     format!(
         "# Saved by the Bitfrost launcher menu (Settings). Overrides bitfrost.toml;\n\
          # command-line options override both. Delete the file to go back.\n\
          {language}privacy = \"{}\"\nsound_scheme = \"{}\"\nvolume = {:.1}\n\
-         quality = \"{}\"\nlayout = \"{}\"\nstart = \"{}\"\ndemo_profile = \"{}\"\n",
+         quality = \"{}\"\nlayout = \"{}\"\nstart = \"{}\"\ndemo_profile = \"{}\"\n{kiosk}",
         s.privacy.id(),
         s.scheme.id(),
         s.volume,
@@ -212,6 +242,13 @@ impl Config {
         }
         if s.profile.is_some() {
             self.profile = s.profile;
+        }
+        if let Some(t) = &s.kiosk {
+            // Checked when read; a key it does not name keeps the config's.
+            if let Ok(k) = parse_kiosk_over(t, self.kiosk.clone()) {
+                self.kiosk = k;
+                self.kiosk_set = true;
+            }
         }
     }
 
@@ -390,9 +427,15 @@ pub fn parse(text: &str) -> Result<Config> {
 const NS: f64 = 1e9;
 
 /// `[kiosk]`: `playlist` (scene names), `dwell` and `anomaly_hold`
-/// (seconds).
+/// (seconds), `director_camera`, `quiet_hours` ("22:00-07:00", empty =
+/// off) and `quiet_brightness` (0.05–1).
 fn parse_kiosk(root: &toml::Table) -> Result<KioskConfig> {
-    let mut k = KioskConfig::default();
+    parse_kiosk_over(root, KioskConfig::default())
+}
+
+/// `[kiosk]` over `base` (the keys it does not name keep their values).
+fn parse_kiosk_over(root: &toml::Table, base: KioskConfig) -> Result<KioskConfig> {
+    let mut k = base;
     let Some(t) = table(root, "kiosk")? else {
         return Ok(k);
     };
@@ -434,6 +477,28 @@ fn parse_kiosk(root: &toml::Table) -> Result<KioskConfig> {
             }
             "dwell" => k.dwell_s = secs(key, v, 5.0)?,
             "anomaly_hold" => k.anomaly_hold_s = secs(key, v, 0.0)?,
+            "director_camera" => {
+                k.director_camera = v
+                    .as_bool()
+                    .context("kiosk.director_camera must be true or false")?;
+            }
+            "quiet_hours" => {
+                let s = v
+                    .as_str()
+                    .context("kiosk.quiet_hours must be a time range like \"22:00-07:00\" or \"\"")?;
+                k.quiet_hours = bitfrost_view::kiosk::QuietHours::parse(s)
+                    .map_err(|e| anyhow::anyhow!("kiosk.quiet_hours: {e}"))?;
+            }
+            "quiet_brightness" => {
+                let x = v
+                    .as_float()
+                    .or_else(|| v.as_integer().map(|i| i as f64))
+                    .context("kiosk.quiet_brightness must be a number")?;
+                if !(0.05..=1.0).contains(&x) {
+                    bail!("kiosk.quiet_brightness must be 0.05–1");
+                }
+                k.quiet_brightness = x as f32;
+            }
             other => log::warn!("config: unknown key kiosk.{other} – ignored"),
         }
     }
@@ -761,6 +826,8 @@ mod settings_tests {
     #[test]
     fn menu_settings_round_trip_and_override_the_file() {
         let mut ui = bitfrost_view::menu::UiSettings {
+            kiosk: KioskConfig::default(),
+            kiosk_set: false,
             lang: Lang::Cs,
             lang_set: true,
             privacy: Privacy::Stealth,
@@ -803,6 +870,37 @@ mod settings_tests {
         ui.start = bitfrost_view::menu::StartMode::Kiosk;
         let s = parse_settings(&format_settings(&ui));
         assert_eq!(s.start, Some(bitfrost_view::menu::StartMode::Kiosk));
+        // Kiosk settings are written only once changed on the Kiosk page,
+        // so a hand-written [kiosk] in the config is not frozen.
+        assert_eq!(s.kiosk, None);
+        let mut c = parse("[kiosk]\ndwell = 40\n").unwrap();
+        c.apply_settings(&s);
+        assert_eq!(c.kiosk.dwell_s, 40.0);
+        assert!(!c.kiosk_set);
+        ui.kiosk_set = true;
+        ui.kiosk.playlist = vec![
+            bitfrost_view::panel::SceneKind::Flocks,
+            bitfrost_view::panel::SceneKind::Trigram,
+        ];
+        ui.kiosk.director_camera = false;
+        ui.kiosk.quiet_hours = None;
+        ui.kiosk.quiet_brightness = 0.5;
+        let text = format_settings(&ui);
+        let s = parse_settings(&text);
+        assert!(s.kiosk.is_some(), "{text}");
+        let mut c = parse("[kiosk]\ndwell = 40\n").unwrap();
+        c.apply_settings(&s);
+        assert!(c.kiosk_set);
+        assert_eq!(c.kiosk, ui.kiosk);
+        // Quiet hours set again round-trip too.
+        ui.kiosk.quiet_hours = bitfrost_view::kiosk::QuietHours::parse("23:30-06:00").unwrap();
+        let mut c = Config::default();
+        c.apply_settings(&parse_settings(&format_settings(&ui)));
+        assert_eq!(c.kiosk, ui.kiosk);
+        // A damaged [kiosk] in settings.toml is ignored, the rest is kept.
+        let s = parse_settings("start = \"kiosk\"\n[kiosk]\nquiet_hours = \"late\"\n");
+        assert_eq!(s.kiosk, None);
+        assert_eq!(s.start, Some(bitfrost_view::menu::StartMode::Kiosk));
     }
 
     #[test]
@@ -817,7 +915,27 @@ mod settings_tests {
         assert_eq!(c.kiosk.playlist, [SceneKind::Topology, SceneKind::Rain]);
         assert_eq!(c.kiosk.dwell_s, 30.0);
         assert_eq!(c.kiosk.anomaly_hold_s, 45.5);
+        let c = parse(
+            "[kiosk]\ndirector_camera = false\nquiet_hours = \"23:00-6:30\"\n\
+             quiet_brightness = 0.5\n",
+        )
+        .unwrap();
+        assert!(!c.kiosk.director_camera);
+        assert_eq!(
+            c.kiosk.quiet_hours,
+            Some(bitfrost_view::kiosk::QuietHours {
+                start: 23 * 60,
+                end: 6 * 60 + 30
+            })
+        );
+        assert_eq!(c.kiosk.quiet_brightness, 0.5);
+        assert_eq!(parse("[kiosk]\nquiet_hours = \"\"\n").unwrap().kiosk.quiet_hours, None);
         for bad in [
+            "[kiosk]\ndirector_camera = 1\n",
+            "[kiosk]\nquiet_hours = \"22:00\"\n",
+            "[kiosk]\nquiet_hours = 22\n",
+            "[kiosk]\nquiet_brightness = 0\n",
+            "[kiosk]\nquiet_brightness = 1.5\n",
             "[kiosk]\nplaylist = []\n",
             "[kiosk]\nplaylist = [\"skyline\"]\n",
             "[kiosk]\nplaylist = \"rain\"\n",

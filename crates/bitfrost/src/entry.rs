@@ -326,6 +326,9 @@ impl Common {
                 .or(cfg.quality)
                 .unwrap_or(config::QualityChoice::Auto)
                 .fixed(),
+            kiosk_cfg: cfg.kiosk.clone(),
+            kiosk_set: cfg.kiosk_set,
+            local_clock: Some(locale::local_minutes),
             ..ViewOptions::default()
         })
     }
@@ -557,11 +560,33 @@ struct SnapshotArgs {
     /// Display scale factor to render for (1.0 = 100 %, 2.0 = 200 %)
     #[arg(long, default_value_t = 1.0, value_parser = parse_scale_factor)]
     scale_factor: f32,
-    /// Show the launcher menu on this page: main, demo, live, replay, settings, devices, about
+    /// Show the launcher menu on this page: main, demo, live, replay, settings, kiosk, devices, about
     #[arg(long, value_name = "PAGE", value_parser = parse_menu_page)]
     menu: Option<bitfrost_view::menu::Page>,
+    /// Kiosk quiet hours: render as if the local time were HH:MM (snapshots never read the clock)
+    #[arg(long, value_name = "HH:MM", value_parser = parse_local_time)]
+    local_time: Option<u16>,
     #[command(flatten)]
     net: NetArgs,
+}
+
+fn parse_local_time(s: &str) -> Result<u16, String> {
+    let bad = || format!("'{s}' is not a time like 23:30");
+    let (h, m) = s.trim().split_once(':').ok_or_else(bad)?;
+    if m.len() != 2 {
+        return Err(bad());
+    }
+    match (h.parse::<u16>(), m.parse::<u16>()) {
+        (Ok(h), Ok(m)) if h < 24 && m < 60 => Ok(h * 60 + m),
+        _ => Err(bad()),
+    }
+}
+
+/// `snapshot --local-time`: the fixed local time the snapshot renders at.
+static SNAPSHOT_MINUTE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn snapshot_minute() -> Option<u16> {
+    Some(SNAPSHOT_MINUTE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 fn parse_menu_page(s: &str) -> Result<bitfrost_view::menu::Page, String> {
@@ -574,9 +599,10 @@ fn parse_menu_page(s: &str) -> Result<bitfrost_view::menu::Page, String> {
         "settings" => Page::Settings,
         "devices" => Page::Devices,
         "about" => Page::About,
+        "kiosk" => Page::Kiosk,
         _ => {
             return Err(format!(
-                "unknown menu page '{s}' (main, demo, live, replay, settings, devices, about)"
+                "unknown menu page '{s}' (main, demo, live, replay, settings, kiosk, devices, about)"
             ));
         }
     })
@@ -927,12 +953,18 @@ fn run(cli: Cli) -> Result<()> {
                 freeze_at: a.freeze_at,
                 click: a.click,
                 menu: a.menu,
+                labels_every_frame: false,
                 capture: a.net.apply(config::load(a.common.audio.config.as_deref())?.watch).capture,
                 sequence: a.sequence,
                 view: {
                     let v = a.common.view()?;
+                    if let Some(m) = a.local_time {
+                        SNAPSHOT_MINUTE.store(m, std::sync::atomic::Ordering::Relaxed);
+                    }
                     ViewOptions {
                         kiosk: kiosk_cfg(&a.common)?,
+                        // Deterministic: no real clock, only --local-time.
+                        local_clock: a.local_time.map(|_| snapshot_minute as fn() -> Option<u16>),
                         scale_factor: a.scale_factor,
                         // Snapshots are deterministic: never the automatic
                         // choice from a measured GPU time.

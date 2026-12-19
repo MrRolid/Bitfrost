@@ -274,6 +274,11 @@ pub struct HudInfo<'a> {
     /// Kiosk mode: the scene on screen and why, translated (empty = not
     /// in kiosk mode).
     pub kiosk: &'a str,
+    /// Burn-in protection (kiosk mode): the HUD's shift this frame in px
+    /// (None = off: no shift, no dimming of unchanged boxes).
+    pub burn: Option<[f32; 2]>,
+    /// Brightness of the HUD (quiet hours; 1 = normal).
+    pub brightness: f32,
 }
 
 /// A panel as the HUD sees it.
@@ -333,6 +338,8 @@ pub struct Hud {
     pub boxes: std::cell::RefCell<Vec<(String, [f32; 4])>>,
     /// Rows of the anomaly box placed by the last build (rect, incident id).
     anomaly_rows: std::cell::RefCell<Vec<([f32; 4], u32)>>,
+    /// Burn-in protection: when each box last changed.
+    dimmer: std::cell::RefCell<crate::burnin::Dimmer>,
 }
 
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -430,6 +437,7 @@ impl Hud {
             key: (Lang::En, Privacy::Office),
             boxes: std::cell::RefCell::new(Vec::new()),
             anomaly_rows: std::cell::RefCell::new(Vec::new()),
+            dimmer: std::cell::RefCell::new(crate::burnin::Dimmer::default()),
         }
     }
 
@@ -663,6 +671,7 @@ impl Hud {
         info: &HudInfo<'_>,
         ui: &Ui,
     ) {
+        let first_item = out.items.len();
         let (w, h) = (info.resolution.0 as f32, info.resolution.1 as f32);
         let s = (h / 1080.0).clamp(0.6, 3.0);
         let m = 18.0 * s;
@@ -1013,10 +1022,24 @@ impl Hud {
                 let name = ui.t(&format!("lang-name-{}", ui.i18n.lang().code()));
                 badges.push(ui.ta("hud-lang-switched", &[("lang", name.as_str().into())]));
             }
-            let badge = badges.join("  ·  ");
-            let bwid = cols(&badge) * adv;
+            // One line while it fits; else several, right-aligned, broken
+            // between badges (a badge longer than a line by words).
+            let max_cols = (((w - 3.0 * m) / adv).floor() as usize).max(8);
+            let mut lines: Vec<String> = Vec::new();
+            for b in &badges {
+                for piece in wrap(b, max_cols) {
+                    match lines.last_mut() {
+                        Some(l) if text_cols(l) + 5 + text_cols(&piece) <= max_cols => {
+                            l.push_str("  ·  ");
+                            l.push_str(&piece);
+                        }
+                        _ => lines.push(piece),
+                    }
+                }
+            }
+            let bwid = lines.iter().map(|l| cols(l)).fold(0.0, f32::max) * adv;
             let bw = bwid + m;
-            let bh = lh + m * 0.4;
+            let bh = lh * lines.len() as f32 + m * 0.4;
             let bx = w - m - bw;
             let mut by = m;
             for _ in 0..4 {
@@ -1036,7 +1059,10 @@ impl Hud {
             } else {
                 dim
             };
-            out.text(atlas, w - m - bwid - m * 0.5, by + m * 0.2, fs, bc, &badge);
+            for (k, l) in lines.iter().enumerate() {
+                let lx = w - m - cols(l) * adv - m * 0.5;
+                out.text(atlas, lx, by + m * 0.2 + lh * k as f32, fs, bc, l);
+            }
         }
 
         // PROMO marker: always visible while identifiers are faked (the
@@ -1095,12 +1121,35 @@ impl Hud {
             let r = card(out, atlas, c, w, h, fs, ui);
             boxes.push(("card".into(), r));
         }
+        // Burn-in protection: the whole HUD moves by the same few pixels
+        // (boxes and clickable rows with it) and unchanged boxes dim. Not
+        // the legend and the help, which are opened by hand.
+        if let Some(off) = info.burn {
+            self.dimmer.borrow_mut().apply(
+                &mut out.items[first_item..],
+                &mut boxes,
+                off,
+                info.clock,
+            );
+            for (r, _) in self.anomaly_rows.borrow_mut().iter_mut() {
+                r[0] += off[0];
+                r[1] += off[1];
+            }
+        }
         *self.boxes.borrow_mut() = boxes;
 
         if info.show_legend {
             self.legend(out, icons, atlas, info, ui);
         } else if info.show_help {
             help(out, atlas, info, ui);
+        }
+        if info.brightness < 1.0 {
+            let b = info.brightness.max(0.0);
+            for it in &mut out.items[first_item..] {
+                for c in &mut it.color[..3] {
+                    *c *= b;
+                }
+            }
         }
     }
 }
@@ -2309,83 +2358,117 @@ mod tests {
                     "scene-flocks",
                 ),
             ] {
+                // The longest kiosk badge: scene, anomaly, what the camera
+                // follows and the quiet hours.
+                let det = ui.t("watch-det-llmnr-poison");
+                let kiosk_line = format!(
+                    "{} · {} · {}",
+                    ui.ta(
+                        "hud-kiosk",
+                        &[
+                            ("scene", ui.t(scene_key).as_str().into()),
+                            (
+                                "why",
+                                ui.ta("kiosk-why-anomaly", &[("detector", det.as_str().into())])
+                                    .as_str()
+                                    .into()
+                            ),
+                        ],
+                    ),
+                    ui.ta("kiosk-cam-anomaly", &[("detector", det.as_str().into())]),
+                    ui.t("kiosk-quiet"),
+                );
                 for (w, h) in [(2560u32, 1440u32), (1920, 1080), (1280, 720), (800, 600)] {
-                    for grid in [1usize, 2, 3] {
-                        let (fw, fh) = (w as f32, h as f32);
-                        let mut panels = Vec::new();
-                        for r in 0..grid {
-                            for c in 0..grid {
-                                let pw = fw / grid as f32;
-                                let ph = fh / grid as f32;
-                                panels.push(PanelHud {
-                                    rect: [c as f32 * pw, r as f32 * ph, pw, ph],
-                                    title: format!(
-                                        "{} · {scene_name} · all sources",
-                                        r * grid + c + 1
-                                    ),
-                                    status: status.into(),
-                                    active: r + c == 0,
-                                    frozen: false,
-                                });
+                    // Burn-in protection (kiosk mode): every shift of the
+                    // cycle, and no kiosk mode at all.
+                    for phase in (0..crate::burnin::RING.len()).map(Some).chain([None]) {
+                        for grid in [1usize, 2, 3] {
+                            let (fw, fh) = (w as f32, h as f32);
+                            let mut panels = Vec::new();
+                            for r in 0..grid {
+                                for c in 0..grid {
+                                    let pw = fw / grid as f32;
+                                    let ph = fh / grid as f32;
+                                    panels.push(PanelHud {
+                                        rect: [c as f32 * pw, r as f32 * ph, pw, ph],
+                                        title: format!(
+                                            "{} · {scene_name} · all sources",
+                                            r * grid + c + 1
+                                        ),
+                                        status: status.into(),
+                                        active: r + c == 0,
+                                        frozen: false,
+                                    });
+                                }
                             }
-                        }
-                        let legend = Vec::new();
-                        let sources = vec!["demo-lan".to_string(), "demo-nvme0n1".to_string()];
-                        let info = HudInfo {
-                            vram: "VRAM 120 MB tracked · budget 3 GB · heap 4 GB",
-                            gpu_warn: "",
-                            quality: "",
-                            mode: "",
-                            kiosk: "",
-                            source: "demo (synthetic)",
-                            sources: &sources,
-                            frozen: false,
-                            flows: 3,
-                            show_hud: true,
-                            show_overlay: true,
-                            show_help: false,
-                            show_legend: false,
-                            adapter: "NVIDIA GeForce GTX 1050 Ti (DiscreteGpu, Vulkan)",
-                            resolution: (w, h),
-                            present: "Fifo",
-                            gpu_ms: Some(3.2),
-                            particles: (1, 2, 3),
-                            dropped_spawns: 0,
-                            post: Default::default(),
-                            clock: 10.0,
-                            time: 10.0,
-                            audio: "sound 60 %",
-                            demo: true,
-                            demo_phase: "port scan",
-                            sound_sampling: 4,
-                            sampling: (5, 1),
-                            scene_key,
-                            legend: &legend,
-                            lang_switched: 99.0,
-                            panels: &panels,
-                            multi: grid > 1,
-                            card: None,
-                            toast: None,
-                        };
-                        let mut batch = TextBatch::new();
-                        let mut icons = IconBatch::default();
-                        hud.build(
-                            &mut batch,
-                            &mut icons,
-                            &atlas,
-                            &Stats::default(),
-                            &info,
-                            &ui,
-                        );
-                        let boxes = hud.boxes.borrow();
-                        for n in ["hud", "f3", "badges", "ticker", "anomalies"] {
-                            assert!(boxes.iter().any(|(b, _)| b == n), "{n} not placed");
-                        }
-                        for (i, (na, a)) in boxes.iter().enumerate() {
-                            for (nb, b) in &boxes[i + 1..] {
+                            let legend = Vec::new();
+                            let sources = vec!["demo-lan".to_string(), "demo-nvme0n1".to_string()];
+                            let info = HudInfo {
+                                vram: "VRAM 120 MB tracked · budget 3 GB · heap 4 GB",
+                                gpu_warn: "",
+                                quality: "",
+                                mode: "",
+                                kiosk: if phase.is_some() { &kiosk_line } else { "" },
+                                burn: phase.map(|i| crate::burnin::offset_of(i, h as f32)),
+                                brightness: 1.0,
+                                source: "demo (synthetic)",
+                                sources: &sources,
+                                frozen: false,
+                                flows: 3,
+                                show_hud: true,
+                                show_overlay: true,
+                                show_help: false,
+                                show_legend: false,
+                                adapter: "NVIDIA GeForce GTX 1050 Ti (DiscreteGpu, Vulkan)",
+                                resolution: (w, h),
+                                present: "Fifo",
+                                gpu_ms: Some(3.2),
+                                particles: (1, 2, 3),
+                                dropped_spawns: 0,
+                                post: Default::default(),
+                                clock: 10.0,
+                                time: 10.0,
+                                audio: "sound 60 %",
+                                demo: true,
+                                demo_phase: "port scan",
+                                sound_sampling: 4,
+                                sampling: (5, 1),
+                                scene_key,
+                                legend: &legend,
+                                lang_switched: 99.0,
+                                panels: &panels,
+                                multi: grid > 1,
+                                card: None,
+                                toast: None,
+                            };
+                            let mut batch = TextBatch::new();
+                            let mut icons = IconBatch::default();
+                            hud.build(
+                                &mut batch,
+                                &mut icons,
+                                &atlas,
+                                &Stats::default(),
+                                &info,
+                                &ui,
+                            );
+                            let boxes = hud.boxes.borrow();
+                            for n in ["hud", "f3", "badges", "ticker", "anomalies"] {
+                                assert!(boxes.iter().any(|(b, _)| b == n), "{n} not placed");
+                            }
+                            for (i, (na, a)) in boxes.iter().enumerate() {
+                                for (nb, b) in &boxes[i + 1..] {
+                                    assert!(
+                                        !overlaps(*a, *b),
+                                        "{lang:?} {w}x{h} grid {grid} shift {phase:?}: {na} {a:?} covers {nb} {b:?}"
+                                    );
+                                }
+                                // Shifted or not, every box stays in the window.
                                 assert!(
-                                    !overlaps(*a, *b),
-                                    "{lang:?} {w}x{h} grid {grid}: {na} {a:?} covers {nb} {b:?}"
+                                    a[0] >= 0.0
+                                        && a[1] >= 0.0
+                                        && a[0] + a[2] <= w as f32 + 0.01
+                                        && a[1] + a[3] <= h as f32 + 0.01,
+                                    "{lang:?} {w}x{h} grid {grid} shift {phase:?}: {na} {a:?} leaves the window"
                                 );
                             }
                         }

@@ -5,7 +5,7 @@
 > Author and committer: Martin Vorel <martin@vorel.eu>. No Co-Authored-By or any other
 > co-author or tool attribution.
 
-Current milestone: **v0.11.0-rc1 – system language and kiosk mode, part 1** (2026-12-15).
+Current milestone: **v0.11.0-rc2 – kiosk mode, part 2** (2026-12-19).
 v0.10.0 (2026-12-06) is the first public release; the private development history (all rc
 tags before it) is archived in a separate private repository.
 
@@ -35,6 +35,8 @@ cargo build --release
 ./target/release/bitfrost audio-render --empty --seconds 20 --out silence.wav  # only the cricket may sound
 ./target/release/bitfrost --kiosk                       # lobby screen (also: demo --kiosk, run --kiosk)
 ./target/release/bitfrost snapshot --kiosk --demo --profile office --frames 620 --sequence 540,20 --out k.png
+./target/release/bitfrost snapshot --kiosk --demo --profile office --local-time 23:30 --out night.png  # quiet hours
+./target/release/bitfrost snapshot --demo --menu kiosk --out menu.png          # Settings → Kiosk mode
 ```
 
 Sound keys: **M** toggles on/mute, **+ / −** volume in 10 % steps. Configuration: the `[audio]` section
@@ -1731,6 +1733,122 @@ traffic and has no address or only a quiet management address. "This host" must 
 - The Watcher uses only the explicit `--local-net` nets, not the ARP/DHCP-learned ones.
 - `bitfrost watch` prints no mode line (the HUD and diag do).
 
+## Kiosk-2 – kiosk mode, part 2 – done (v0.11.0-rc2)
+
+### 1. Director camera (SCENES 7.2, 0.1/9)
+
+- [x] `bitfrost_view::kiosk_cam::CamDirector`, pure logic on the simulated clock: picks a
+      subject by identity, never by position – the source of a new anomaly (warning or
+      alert: the culprit from the Watcher note; floods without a culprit – SYN flood, RST
+      storm, MAC flood – the flow with the most marked packets of the last 10 s; a new
+      device as `NewDevice`), else the busiest flow of the last `BUSY_S` = 10 s when it
+      carries ≥ 25 % of the bytes and ≥ 100 kB, else the overview. Holds: every subject
+      ≥ `MIN_HOLD_S` = 12 s, an anomaly's source `ANOMALY_FOLLOW_S` = 20 s; only a new
+      anomaly cuts a calm subject; a busier flow takes over only with 1.5× the bytes; a
+      second anomaly waits for the hold (dropped after 20 s); `Return` notes move nothing.
+- [x] Each scene resolves the identity to where it draws it (`Panel::locate`): planetarium
+      planets (host or a flow's far end, only drawn 1:N ones), topology nodes (address,
+      MAC, a flow's far then near end; sampled-out hosts excluded), flocks birds (flow) and
+      predators (host), Yggdrasil leaves (the flow's name). The trigram cube has bytes but
+      no hosts at a place: always the overview (no invented target). Waterfall and
+      collider keep plain automatic framing.
+- [x] Camera: `OrbitCam::fit_glide` (automatic framing with its own glide time) fits a box
+      of 30 % of the overview's extent around the object, or the overview box; its first
+      fit is always the overview (the starting pose). The planetarium has no framing:
+      `OrbitCam::follow` glides target and distance (½ of the default) and back. Glide
+      1/e = 2.5 s; both stop exactly on the goal (still screen without data).
+- [x] HUD: the kiosk badge adds what the camera *does* follow – "following: Port scan
+      source", "following: new device", "following: busiest flow", or "overview" when the
+      scene does not draw the subject. `[kiosk] director_camera` (default true).
+- [x] Tests (`tests/kiosk.rs`): the subject sequence of the first five minutes of the office
+      demo through the real generator and detectors at 10 Hz (16 changes, exact times and
+      subjects; hold times checked), a silent demo never moves the camera; unit tests for
+      even traffic, followed / held / replaced flows, anomaly cut-in, floods, waiting
+      anomalies; the camera's glide and stop.
+
+### 2. Quiet hours (SCENES 7.7)
+
+- [x] `kiosk::QuietHours` ("22:00-07:00", wraps over midnight, "" = off; config errors for
+      bad ranges) and `kiosk::Night`: in quiet hours the target brightness is
+      `quiet_brightness` (default 0.3, 0.05–1), else 1; an anomaly hold
+      (`Director::anomaly_on_screen`) lifts it to 1 (1/e 0.3 s), it dims back slowly
+      (1/e 4 s). The local clock is `ViewOptions::local_clock` (minutes after midnight,
+      read once a second): `localtime_r` on Unix, `GetLocalTime` on Windows; snapshots
+      never read the clock (`snapshot --local-time HH:MM` fakes it).
+- [x] Brightness multiplies the panels' output (`PostGpu::brightness` in `post.wgsl`), the
+      scene labels and the HUD text; the menu stays readable. The sound is muted by
+      `Audio::set_quiet` (a separate gate: the user's M on/off is kept and restored; HUD
+      "sound: muted (quiet hours)"); it stays muted during the anomaly lift.
+- [x] Tests with a fake clock: parsing and the midnight wrap; an evening → night → anomaly
+      at 03:00 → morning walk (levels, mute, lift and dim back); no clock / off = never
+      quiet. Through the real viewer (`truth::kiosk_quiet_hours_dim_and_an_anomaly_lifts_them`):
+      office demo at 23:00 vs noon – 0.3 of the light at 8 s (≈ 0.58 of the sRGB code
+      values, measured 0.65), full brightness during the port scan's hold at 14 s.
+
+### 3. Burn-in protection
+
+- [x] `bitfrost_view::burnin`: kiosk mode shifts the whole HUD every `STEP_S` = 180 s along a
+      ring of nine offsets (no shift first; 3 px at 1080p, scaled with the HUD, always
+      well inside its 18 px margin), applied inside `Hud::build` to the text, the boxes and
+      the clickable anomaly rows alike (the legend and help overlays are not shifted).
+      `Dimmer`: a HUD box whose content (glyphs, positions, colours) has not changed for
+      `DIM_AFTER_S` = 600 s dims over 60 s to 70 %, back at once on a change.
+- [x] Labels are placed before the HUD of their frame: they now avoid the last frame's
+      boxes moved by this frame's shift (`burn_prev`), else a shift step put a label under
+      a box for one frame (shown by a mutation run: the test fails without it).
+- [x] Tests: offsets and phases, dimming ramp and reset; `overlays_do_not_cover_each_other`
+      with the longest kiosk badge (scene, anomaly, camera, quiet hours) in en/ja/de at
+      every offset and without kiosk mode, boxes inside the window; the GPU test
+      `labels_never_cover_each_other_or_the_hud` at DPI 1.0/1.5/2.0 with the HUD shifting
+      every frame (`burn_step_s` = one frame, 50 frames = every offset five times) and the
+      labels checked after every frame (`SnapshotOptions::labels_every_frame`).
+- [x] Found by the new test: the HUD badge row was one line and reached past the left edge
+      with a long kiosk badge at 2560 px; it now wraps onto right-aligned lines (between
+      badges, a too long badge by words). A single line looks exactly as before.
+
+### 4. Settings and docs
+
+- [x] Settings → Kiosk mode (`Page::Kiosk`, `snapshot --menu kiosk`): a row per scene (in /
+      out of the rotation with its place; the last one stays), time per scene, anomaly
+      hold (lists of steps), director camera, quiet hours from (past 23:30 = off) / until
+      (half hours, never equal), quiet brightness (10 % steps). `menu::step_kiosk` is pure
+      and tested. A running kiosk takes changes at once (`Director::set_config`, the scene
+      on screen stays).
+- [x] `settings.toml` gets a `[kiosk]` table only once the Kiosk page changed something
+      (`UiSettings::kiosk_set`), so a hand-written `[kiosk]` in the config is not frozen;
+      when present it wins over the config's keys it names. `[kiosk]` keys
+      `director_camera`, `quiet_hours`, `quiet_brightness` in the config parser and the
+      example config.
+- [x] Legend items `kiosk-camera`, `quiet` and `burnin` (the last two say "screen care, not
+      data"), help line, all six `.ftl` files (30 new ids, `help-kiosk` changed;
+      REVIEW.md), README "Lobby screen", man page, CHANGELOG.
+
+### CI and release
+
+- [x] Local: rustfmt, clippy `-D warnings` (Linux and x86_64-pc-windows-gnu), cargo-deny,
+      `cargo test --workspace` 438 passed (1 ignored; truth tests ~20 min on llvmpipe).
+- [x] Visual check (release build, `snapshot --kiosk --demo --profile office`, 960×540): at
+      20 s the planetarium with the camera on the scanner (rogue body at the centre), badge
+      "KIOSK · Planetarium · anomaly: Port scan · following: Port scan source"; at 8 s
+      with `--local-time 23:30` the rain dimmed with "· quiet hours"; at 80 s the topology
+      map on its LLMNR hold with "overview" (the responder is not on the fresh map yet –
+      the badge says what the camera does); the Kiosk page fits the window.
+
+### Notes for review (kiosk-2)
+
+- Pre-existing, unchanged: a HUD box that appears, grows or moves for a layout reason
+  (the anomaly box, a panel title) is avoided by the labels from the next frame on, so for
+  one frame a label can touch it. The per-frame label check therefore covers the boxes
+  the burn-in shift alone moved; the last frame checks everything as before.
+- `quiet_brightness` is a share of the light (linear); on the screen 0.3 looks like about
+  60 % of the code values.
+- The director camera, quiet hours and the burn-in shift act on the first panel / the
+  window in kiosk mode only; outside kiosk mode nothing changes.
+- The office demo stages an anomaly every 20 s, so its camera mostly follows anomaly
+  sources; the home demo leaves more room for the busiest flow.
+- Verified only with snapshots on llvmpipe, not on a real lobby screen; the Windows local
+  time path is checked by clippy for the Windows target only.
+
 ## Kiosk-1 – system language and kiosk mode, part 1 – done (v0.11.0-rc1)
 
 ### 1. Language from the system
@@ -2081,4 +2199,4 @@ the router's MAC; the MAC-keyed identity merged it into the gateway.
 
 ## Currently working on
 
-Nothing – v0.11.0-rc1 (kiosk-1) released as a pre-release.
+Nothing – v0.11.0-rc2 (kiosk-2) to be released as a pre-release.

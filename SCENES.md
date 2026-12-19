@@ -510,6 +510,11 @@ scanline hologram shader.
   device, anomaly, huge transfer. It moves the camera onto the object, shows the
   info card, and pulls away after a few seconds. "Kill-cam": after an anomaly,
   a short slow-motion replay of the last 10 s.
+- Built in kiosk mode (v0.11.0-rc1 scene rotation, v0.11.0-rc2 director
+  camera): the camera follows only the source of an anomaly, a new device or
+  the busiest flow, holds each at least 12 s, otherwise rests still on the
+  overview; the HUD says what it follows. Info card and kill-cam are not
+  built.
 
 ### 7.3 Info card on click – S, priority 1
 
@@ -539,6 +544,10 @@ scanline hologram shader.
 - Palette and brightness according to local time. At night muted colors and
   slower motion (screensaver), in the morning a "wake-up" with a recap of the
   night (Strata).
+- Built in kiosk mode (v0.11.0-rc2) as quiet hours: brightness and muted
+  sound only (screen care, in the legend as such); an anomaly lifts the
+  brightness for its hold. Palette, slower motion and the morning recap are
+  not built (slower motion would bend 0.1/3).
 
 ### 7.8 Sound palettes per scene – S, priority 2
 

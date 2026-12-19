@@ -4,6 +4,52 @@ Bitfrost is a beta until 1.0. 0.10.0 is the first public release; the
 earlier versions were private pre-releases. Versions before 0.6.0 were named
 after milestones only.
 
+## v0.11.0-rc2 – 2026-12-19 – kiosk mode (part 2)
+
+### Added
+- **Director camera** in kiosk mode for the 3D scenes (planetarium,
+  topology map, Yggdrasil, flocks, trigram cube): the camera moves only
+  toward real things – the source of the current anomaly (its culprit from
+  the Watcher note, or for floods the flow with the most marked packets),
+  a new device, or the busiest flow of the last 10 s when it carries at
+  least a quarter of the bytes – and otherwise rests still on the overview.
+  Slow glides, every subject held at least 12 s (an anomaly's source 20 s),
+  a busier flow takes over only with 1.5× the bytes. The kiosk badge says
+  what it follows ("following: Port scan source", "following: busiest
+  flow", "overview"); a subject the scene does not draw leaves it on the
+  overview. `[kiosk] director_camera` (default on).
+- **Quiet hours**: `[kiosk] quiet_hours` (default "22:00-07:00", local
+  time; "" turns them off) and `quiet_brightness` (default 0.3): the whole
+  picture – scenes, labels, HUD – dims and the sound is muted (the user's
+  on/off stays). An anomaly still shows and lifts the brightness to normal
+  for its hold, then dims again. The badge adds "quiet hours".
+- **Burn-in protection** in kiosk mode: the whole HUD shifts by a few
+  pixels every 3 minutes along a slow ring of nine offsets (no shift first),
+  and HUD boxes whose text has not changed for 10 minutes dim to 70 % until
+  they change. Documented in the legend as screen care, not data. Scene
+  labels avoid the boxes where this frame's shift puts them.
+- **Settings → Kiosk mode** in the menu: the scenes in the rotation, time
+  per scene, anomaly hold, director camera, quiet hours from / until (half
+  hours), quiet brightness. A running kiosk takes changes at once; they are
+  saved to `settings.toml` (a `[kiosk]` table) only once changed there.
+- `snapshot --local-time HH:MM` renders kiosk quiet hours deterministically;
+  `snapshot --menu kiosk`.
+- Legend entries for the director camera, quiet hours and burn-in
+  protection; a new help line.
+- Tests: the camera's subject sequence for the first five minutes of the
+  office demo through the real generator and detectors, its hold times, a
+  silent demo that never moves the camera; the camera's glide; quiet hours
+  with a fake clock (parsing over midnight, dimming, the anomaly lift, the
+  morning) and through the real viewer (snapshot brightness at 23:00 vs
+  noon); burn-in offsets and dimming; HUD boxes at every shift offset with
+  the longest kiosk badge in three languages; scene labels against the HUD
+  at DPI 1.0, 1.5 and 2.0 with the HUD shifting every frame; the Kiosk page
+  steps; `[kiosk]` keys and the `settings.toml` round trip.
+
+### Changed
+- The HUD badge row wraps onto more lines (right-aligned) when it is wider
+  than the window, instead of reaching past its left edge.
+
 ## v0.11.0-rc1 – 2026-12-15 – system language, kiosk mode (part 1)
 
 ### Added

@@ -16,9 +16,11 @@ pub mod hud;
 /// The version as shown to people (window title, `--version`): the
 /// releases before 1.0 are betas.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " beta");
+pub mod burnin;
 pub mod i18n;
 pub mod infocard;
 pub mod kiosk;
+pub mod kiosk_cam;
 pub mod labels;
 pub mod labelstyle;
 pub mod menu;
@@ -132,6 +134,20 @@ pub struct ViewOptions {
     pub lang_explicit: bool,
     /// Kiosk mode (`--kiosk`, start mode "kiosk"): the scene rotation.
     pub kiosk: Option<kiosk::KioskConfig>,
+    /// `[kiosk]` as the config and Settings give it (the menu's Kiosk page
+    /// edits it also outside kiosk mode).
+    pub kiosk_cfg: kiosk::KioskConfig,
+    /// The kiosk settings were saved from the menu (only then Settings
+    /// writes them, so a hand-written `[kiosk]` is not frozen).
+    pub kiosk_set: bool,
+    /// Local time for quiet hours: minutes after local midnight (None:
+    /// unknown, never quiet). Set by the program; tests use a fake clock.
+    pub local_clock: Option<fn() -> Option<u16>>,
+    /// Burn-in protection: seconds per shift step (tests shorten it).
+    pub burn_step_s: f64,
+    /// Burn-in protection without kiosk mode (tests); kiosk mode always
+    /// has it.
+    pub burn_in: bool,
 }
 
 impl Default for ViewOptions {
@@ -165,6 +181,11 @@ impl Default for ViewOptions {
             start_error: None,
             lang_explicit: false,
             kiosk: None,
+            kiosk_cfg: kiosk::KioskConfig::default(),
+            kiosk_set: false,
+            local_clock: None,
+            burn_step_s: burnin::STEP_S,
+            burn_in: false,
         }
     }
 }
@@ -313,6 +334,17 @@ pub struct Viewer {
     pub present_mode: String,
     /// Kiosk mode: the scene rotation of the active panel.
     pub kiosk: Option<kiosk::Director>,
+    /// Kiosk mode: what the first panel's camera should follow …
+    pub cam: kiosk_cam::CamDirector,
+    /// … and what it does follow (None: no director camera on screen).
+    pub cam_follow: Option<kiosk_cam::Follow>,
+    /// Kiosk mode: quiet hours (brightness, muted sound).
+    pub night: kiosk::Night,
+    /// Local minutes after midnight and the clock of the last reading.
+    local_min: (f64, Option<u16>),
+    /// Burn-in shift of the HUD boxes of the last frame (labels avoid
+    /// them where this frame's HUD will be).
+    burn_prev: [f32; 2],
 }
 
 impl Viewer {
@@ -422,6 +454,11 @@ impl Viewer {
             settings_dirty: false,
             present_mode: String::from("offscreen"),
             kiosk: None,
+            cam: kiosk_cam::CamDirector::new(),
+            cam_follow: None,
+            night: kiosk::Night::default(),
+            local_min: (f64::NEG_INFINITY, None),
+            burn_prev: [0.0; 2],
         };
         if let Some(cfg) = v.opts.kiosk.clone() {
             // The first panel (created below) starts on the playlist's
@@ -691,6 +728,17 @@ impl Viewer {
             layout: self.preset,
             start: self.opts.start_mode,
             profile: self.opts.profile,
+            kiosk: self.kiosk_config(),
+            kiosk_set: self.opts.kiosk_set,
+        }
+    }
+
+    /// The kiosk settings in effect (the running rotation's in kiosk
+    /// mode).
+    pub fn kiosk_config(&self) -> kiosk::KioskConfig {
+        match &self.kiosk {
+            Some(d) => d.config().clone(),
+            None => self.opts.kiosk_cfg.clone(),
         }
     }
 
@@ -821,6 +869,22 @@ impl Viewer {
                 self.preset = all[if fwd { (i + 1) % n } else { (i + n - 1) % n }];
                 self.zoomed = false;
                 self.relayout(true);
+            }
+            SetKey::KioskScene(_)
+            | SetKey::KioskDwell
+            | SetKey::KioskHold
+            | SetKey::KioskCamera
+            | SetKey::KioskQuietFrom
+            | SetKey::KioskQuietUntil
+            | SetKey::KioskBrightness => {
+                let mut cfg = self.kiosk_config();
+                menu::step_kiosk(&mut cfg, k, fwd);
+                self.opts.kiosk_cfg = cfg.clone();
+                self.opts.kiosk_set = true;
+                // A running rotation takes it from now on.
+                if let Some(d) = &mut self.kiosk {
+                    d.set_config(cfg);
+                }
             }
             SetKey::Start => {
                 let all = menu::StartMode::ALL;
@@ -1216,6 +1280,17 @@ impl Viewer {
         }
     }
 
+    /// Burn-in shift of the HUD at `clock` (None: off – only kiosk mode
+    /// and tests have it).
+    fn burn_offset(&self, clock: f64) -> Option<[f32; 2]> {
+        (self.kiosk.is_some() || self.opts.burn_in).then(|| {
+            burnin::offset_of(
+                burnin::phase(clock, self.opts.burn_step_s),
+                self.size.1 as f32,
+            )
+        })
+    }
+
     /// The kiosk line of the HUD: "KIOSK · Planetarium · rotation".
     fn kiosk_text(&self) -> String {
         let Some(d) = &self.kiosk else {
@@ -1231,13 +1306,33 @@ impl Viewer {
             }
         };
         let scene = self.scene_name(d.scene);
-        self.ui.ta(
+        let mut line = self.ui.ta(
             "hud-kiosk",
             &[
                 ("scene", scene.as_str().into()),
                 ("why", why.as_str().into()),
             ],
-        )
+        );
+        // What the director camera follows (3D scenes).
+        if let Some(f) = self.cam_follow {
+            let cam = match f {
+                kiosk_cam::Follow::Overview => self.ui.t("kiosk-cam-overview"),
+                kiosk_cam::Follow::NewDevice => self.ui.t("kiosk-cam-new-device"),
+                kiosk_cam::Follow::BusiestFlow => self.ui.t("kiosk-cam-busiest"),
+                kiosk_cam::Follow::Anomaly(det) => {
+                    let name = self.ui.t(&format!("watch-det-{}", det.key()));
+                    self.ui
+                        .ta("kiosk-cam-anomaly", &[("detector", name.as_str().into())])
+                }
+            };
+            line.push_str(" · ");
+            line.push_str(&cam);
+        }
+        if self.night.quiet {
+            line.push_str(" · ");
+            line.push_str(&self.ui.t("kiosk-quiet"));
+        }
+        line
     }
 
     /// Panel under window pixel (x, y).
@@ -1332,6 +1427,7 @@ impl Viewer {
     fn audio_text(&self) -> String {
         match self.audio.hud_state() {
             AudioHud::Muted => self.ui.t("audio-muted"),
+            AudioHud::Quiet => self.ui.t("audio-quiet"),
             AudioHud::Volume(v) => self.ui.ta("audio-volume", &[("vol", (v as u32).into())]),
             AudioHud::NoDevice => self.ui.t("audio-no-device"),
             AudioHud::Error => self.ui.t("audio-error"),
@@ -1460,6 +1556,14 @@ impl Viewer {
             }
             self.pids
                 .push(self.picks.id((e.source_id, e.flow_id.max(1))));
+            if !frozen && self.kiosk.is_some() && !e.is_disk() {
+                self.cam.packet(
+                    (e.source_id, e.flow_id),
+                    e.len as u32,
+                    e.has(bitfrost_core::event::flags::ANOMALY),
+                    now,
+                );
+            }
             if !frozen {
                 // Stereo from the far side of the flow (LAN left, Internet
                 // right, multicast centre).
@@ -1509,6 +1613,9 @@ impl Viewer {
                 self.enc_dns.insert((r.source_id, r.flow_id), now);
             }
             self.hosts.on_record(&r);
+            if self.kiosk.is_some() {
+                self.cam.record(&r);
+            }
             self.flow_info.update(r, now);
         }
         if !frozen {
@@ -1552,12 +1659,29 @@ impl Viewer {
                     && let Some(n) = watch::decode(&s.text)
                 {
                     d.anomaly(n.det, n.sev, n.new, now);
+                    self.cam.anomaly(n.det, n.sev, n.new, n.culprit(), now);
                 }
             }
             // Behind the menu the screen does not change.
             if !self.menu.open {
                 kiosk_switch = d.step(now);
+                if let Some(f) = self.cam.step(now) {
+                    log::info!("kiosk camera: {:?}", f.why);
+                }
             }
+        }
+        // Quiet hours: the local clock is read once a second.
+        if let Some(d) = &self.kiosk {
+            if clock - self.local_min.0 >= 1.0 || clock < self.local_min.0 {
+                self.local_min = (clock, self.opts.local_clock.and_then(|f| f()));
+            }
+            self.night.step(
+                d.config(),
+                self.local_min.1,
+                d.anomaly_on_screen(now),
+                wall_dt as f32,
+            );
+            self.audio.set_quiet(self.night.quiet);
         }
         if let Some((kind, why)) = kiosk_switch {
             log::info!("kiosk: {} ({why:?})", kind.id());
@@ -1588,6 +1712,8 @@ impl Viewer {
             .collect();
         let multi = visible.len() > 1;
         let overlay_open = self.show_help || self.show_legend || self.menu.open;
+        let burn = self.burn_offset(clock);
+        let burn_now = burn.unwrap_or([0.0; 2]);
         let preset = self.qauto.preset;
         for (vi, &i) in visible.iter().enumerate() {
             let orbit = frozen && i == self.active;
@@ -1745,8 +1871,38 @@ impl Viewer {
                 }
             }
             let _ = vi;
+            let director = i == 0
+                && self
+                    .kiosk
+                    .as_ref()
+                    .is_some_and(|d| d.config().director_camera)
+                && matches!(
+                    p.scene.kind(),
+                    SceneKind::Planetarium
+                        | SceneKind::Topology
+                        | SceneKind::Yggdrasil
+                        | SceneKind::Flocks
+                        | SceneKind::Trigram
+                );
+            if i == 0 {
+                self.cam_follow = None;
+            }
+            if director {
+                // The kiosk director camera: toward a real object the scene
+                // draws, else the overview (and the HUD says which).
+                let goal = self.cam.focus.subject.as_ref().and_then(|s| p.locate(s));
+                if !frozen {
+                    p.director_frame(goal, dt as f32);
+                }
+                self.cam_follow = Some(match goal {
+                    Some(_) => self.cam.focus.why,
+                    None => kiosk_cam::Follow::Overview,
+                });
+            }
             if !frozen {
-                p.autoframe(dt as f32);
+                if !director {
+                    p.autoframe(dt as f32);
+                }
                 if let Some(h) = &mut p.wf_bg {
                     h.tick(pnow);
                 }
@@ -1758,13 +1914,18 @@ impl Viewer {
             if self.batch.record.is_some() && p.text.record.is_none() {
                 p.text.record = Some(Vec::new());
             }
-            // HUD boxes of the last frame over this panel, in panel px.
+            // HUD boxes of the last frame over this panel, in panel px,
+            // moved to where the burn-in shift puts them this frame.
+            let (sx, sy) = (
+                burn_now[0] - self.burn_prev[0],
+                burn_now[1] - self.burn_prev[1],
+            );
             let avoid: Vec<[f32; 4]> = self
                 .hud
                 .boxes
                 .borrow()
                 .iter()
-                .map(|(_, b)| [b[0] - p.vp.x, b[1] - p.vp.y, b[2], b[3]])
+                .map(|(_, b)| [b[0] - p.vp.x + sx, b[1] - p.vp.y + sy, b[2], b[3]])
                 .filter(|b| {
                     b[0] < p.vp.w && b[1] < p.vp.h && b[0] + b[2] > 0.0 && b[1] + b[3] > 0.0
                 })
@@ -1819,7 +1980,17 @@ impl Viewer {
                 }
                 _ => (self.alert_glitch.min(1.0), self.alert_seed),
             };
+            // Quiet hours dim the labels with the scene.
+            let bright = self.night.level;
+            if bright < 1.0 {
+                for it in &mut p.text.items {
+                    for c in &mut it.color[..3] {
+                        *c *= bright;
+                    }
+                }
+            }
             let params = FrameParams {
+                brightness: bright,
                 time: pnow as f32,
                 dt: dt as f32,
                 post_dt: if p.bt.active() {
@@ -1970,6 +2141,9 @@ impl Viewer {
             source: &source_line,
             mode: &mode_line,
             kiosk: &kiosk_line,
+            // Burn-in protection: kiosk screens run for days.
+            burn,
+            brightness: self.night.level,
             sources: &source_names,
             frozen,
             flows,
@@ -2015,6 +2189,7 @@ impl Viewer {
             &info,
             &self.ui,
         );
+        self.burn_prev = burn_now;
         if self.menu.open {
             let settings = self.ui_settings();
             let running = self.running.then(|| self.feed_name.clone());
@@ -2224,6 +2399,11 @@ impl Viewer {
 
     /// Scene labels of the last frame (window px) and every place where one
     /// covers another label or a HUD box (tests, snapshots).
+    /// The burn-in shift of the HUD in the last frame (px).
+    pub fn hud_shift(&self) -> [f32; 2] {
+        self.burn_prev
+    }
+
     pub fn label_report(&self) -> (Vec<[f32; 4]>, Vec<String>) {
         let hud = self.hud.boxes.borrow();
         let mut labels: Vec<[f32; 4]> = Vec::new();

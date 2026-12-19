@@ -591,6 +591,47 @@ impl Panel {
         }
     }
 
+    /// Where the scene draws a subject of the kiosk director camera now
+    /// (None: not drawn here, the camera shows the overview). The trigram
+    /// cube, the waterfall and the collider have no hosts or flows at a
+    /// place: always the overview.
+    pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<glam::Vec3> {
+        match &self.scene {
+            SceneImpl::Planetarium(x) => x.locate(s),
+            SceneImpl::Topology(x) => x.locate(s),
+            SceneImpl::Flocks(x) => x.locate(s),
+            SceneImpl::Yggdrasil(x) => x.locate(s),
+            _ => None,
+        }
+    }
+
+    /// Kiosk director camera: glide slowly toward `goal` (a real object the
+    /// scene draws), or to the calm overview without one. A scene with
+    /// automatic framing fits a box around the object into the panel; its
+    /// first fit is always the overview, the starting pose.
+    pub fn director_frame(&mut self, goal: Option<glam::Vec3>, dt: f32) {
+        use crate::kiosk_cam::{FOLLOW_SHARE, GLIDE_S};
+        let aspect = self.vp.w / self.vp.h.max(1.0);
+        if self.frames_content() {
+            let overview = self.content_bounds();
+            let target = match (goal, overview) {
+                (Some(p), Some((lo, hi))) => {
+                    let r = ((hi - lo).max_element() * 0.5 * FOLLOW_SHARE).max(1e-3);
+                    Some((p - glam::Vec3::splat(r), p + glam::Vec3::splat(r)))
+                }
+                _ => overview,
+            };
+            if let Some(c) = self.orbit() {
+                if !c.fitting() {
+                    c.fit(overview, aspect, dt);
+                }
+                c.fit_glide(target, aspect, dt, GLIDE_S);
+            }
+        } else if let Some(c) = self.orbit() {
+            c.follow(goal, dt, GLIDE_S);
+        }
+    }
+
     /// The scene reports a content box (automatic framing).
     pub fn frames_content(&self) -> bool {
         matches!(

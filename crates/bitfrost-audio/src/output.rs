@@ -29,6 +29,8 @@ pub enum AudioStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioHud {
     Muted,
+    /// On, but muted by the kiosk's quiet hours.
+    Quiet,
     Volume(u8),
     NoDevice,
     Error,
@@ -39,6 +41,8 @@ pub struct Audio {
     pub settings: AudioSettings,
     mapper: Mapper,
     enabled: bool,
+    /// Kiosk quiet hours: muted without touching the user's on / off.
+    quiet: bool,
     volume: f32,
     status: AudioStatus,
     dev: Option<imp::Device>,
@@ -57,6 +61,7 @@ impl Audio {
             settings,
             mapper,
             enabled: false,
+            quiet: false,
             volume: settings.volume.clamp(0.0, 1.0),
             status,
             dev,
@@ -89,6 +94,7 @@ impl Audio {
             settings: AudioSettings::default(),
             mapper: Mapper::new(),
             enabled: false,
+            quiet: false,
             volume: 0.5,
             status: AudioStatus::Unsupported,
             dev: None,
@@ -126,7 +132,7 @@ impl Audio {
                     self.mapper = Mapper::new();
                     self.mapper.set_scheme(self.settings.scheme);
                     self.send(Msg::Scheme(self.settings.scheme));
-                    self.send(Msg::Mute(false));
+                    self.send(Msg::Mute(self.quiet));
                 }
                 Err(e) => {
                     log::warn!("sound: {e} – continuing without sound");
@@ -143,6 +149,22 @@ impl Audio {
                 self.status = AudioStatus::Muted;
             }
         }
+    }
+
+    /// Kiosk quiet hours: mute (or unmute) without changing whether sound
+    /// is on; M still toggles it and the change shows after quiet hours.
+    pub fn set_quiet(&mut self, on: bool) {
+        if on == self.quiet {
+            return;
+        }
+        self.quiet = on;
+        if self.enabled {
+            self.send(Msg::Mute(on));
+        }
+    }
+
+    pub fn quiet(&self) -> bool {
+        self.quiet
     }
 
     /// Sound scheme (Settings): takes effect at once.
@@ -182,7 +204,7 @@ impl Audio {
         {
             self.status = AudioStatus::Error(e);
         }
-        self.enabled && self.dev.is_some()
+        self.enabled && !self.quiet && self.dev.is_some()
     }
 
     /// One event; `side` is the far side of its flow (stereo position).
@@ -243,7 +265,7 @@ impl Audio {
 
     /// Sound sampling 1:N for the HUD (1 = every note plays, or no sound).
     pub fn sampling(&self) -> u32 {
-        if self.enabled && self.dev.is_some() {
+        if self.enabled && !self.quiet && self.dev.is_some() {
             self.mapper.sampling()
         } else {
             1
@@ -257,6 +279,7 @@ impl Audio {
             AudioStatus::Error(_) => AudioHud::Error,
             AudioStatus::Unsupported => AudioHud::Unsupported,
             _ if !self.enabled => AudioHud::Muted,
+            _ if self.quiet => AudioHud::Quiet,
             _ => AudioHud::Volume((self.volume * 100.0).round() as u8),
         }
     }
@@ -268,6 +291,7 @@ impl Audio {
             AudioHud::Error => "sound: device error".into(),
             AudioHud::Unsupported => "sound: not supported".into(),
             AudioHud::Muted => "sound: muted".into(),
+            AudioHud::Quiet => "sound: muted (quiet hours)".into(),
             AudioHud::Volume(v) => format!("sound {v} %"),
         }
     }

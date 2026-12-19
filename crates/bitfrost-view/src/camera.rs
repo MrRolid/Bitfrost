@@ -29,6 +29,8 @@ pub struct OrbitCam {
     pub fov_y: f32,
     /// Default pose (restored by `reset`).
     home: (f32, f32, f32),
+    /// Default target (the kiosk director camera returns to it).
+    home_target: Vec3,
     /// Automatic framing (`fit`): the user's zoom on top of the fitted
     /// distance, the box last fitted and the pose the camera glides to.
     zoom_k: f32,
@@ -43,6 +45,9 @@ pub const FIT_FILL: f32 = 0.86;
 pub const FIT_HYSTERESIS: f32 = 0.08;
 /// Glide toward the fitted pose: 1/e in this many seconds.
 pub const FIT_GLIDE_S: f32 = 0.6;
+/// Kiosk director camera without automatic framing: distance to a
+/// followed object as a share of the default distance.
+pub const FOLLOW_ZOOM: f32 = 0.5;
 
 impl OrbitCam {
     pub fn new(yaw: f32, pitch: f32, dist: f32, target: Vec3) -> OrbitCam {
@@ -53,6 +58,7 @@ impl OrbitCam {
             target,
             fov_y: 40f32.to_radians(),
             home: (yaw, pitch, dist),
+            home_target: target,
             zoom_k: 1.0,
             fit_box: None,
             goal: None,
@@ -145,6 +151,12 @@ impl OrbitCam {
     /// sets a new goal; the camera glides there (interpolation between two
     /// real states) and stops exactly on it.
     pub fn fit(&mut self, bounds: Option<(Vec3, Vec3)>, aspect: f32, dt: f32) {
+        self.fit_glide(bounds, aspect, dt, FIT_GLIDE_S);
+    }
+
+    /// [`OrbitCam::fit`] with its own glide time (the kiosk director camera
+    /// moves slower, readable from across a room).
+    pub fn fit_glide(&mut self, bounds: Option<(Vec3, Vec3)>, aspect: f32, dt: f32, glide_s: f32) {
         let Some(b) = bounds else { return };
         let changed = match self.fit_box {
             None => true,
@@ -173,7 +185,25 @@ impl OrbitCam {
             }
         }
         let Some((t, d)) = self.goal else { return };
-        let k = 1.0 - (-dt.max(0.0) / FIT_GLIDE_S).exp();
+        let k = 1.0 - (-dt.max(0.0) / glide_s.max(1e-3)).exp();
+        self.target += (t - self.target) * k;
+        self.dist += (d - self.dist) * k;
+        if (t - self.target).length() < d * 1e-4 && (d - self.dist).abs() < d * 1e-4 {
+            self.target = t;
+            self.dist = d;
+        }
+    }
+
+    /// Kiosk director camera in a scene without automatic framing (the
+    /// planetarium): the target glides to `goal` and the distance to
+    /// [`FOLLOW_ZOOM`] of the default, or both back to the default pose
+    /// (None); then the camera stops exactly there.
+    pub fn follow(&mut self, goal: Option<Vec3>, dt: f32, glide_s: f32) {
+        let (t, d) = match goal.filter(|g| g.is_finite()) {
+            Some(g) => (g, self.home.2 * FOLLOW_ZOOM),
+            None => (self.home_target, self.home.2),
+        };
+        let k = 1.0 - (-dt.max(0.0) / glide_s.max(1e-3)).exp();
         self.target += (t - self.target) * k;
         self.dist += (d - self.dist) * k;
         if (t - self.target).length() < d * 1e-4 && (d - self.dist).abs() < d * 1e-4 {
@@ -435,6 +465,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The director camera's glide: toward the object, slowly, then still;
+    /// back to the default pose without an object.
+    #[test]
+    fn follow_glides_to_the_object_and_back_and_stops() {
+        let mut cam = OrbitCam::new(0.3, 0.4, 10.0, Vec3::ZERO);
+        let p = Vec3::new(3.0, 0.0, -2.0);
+        cam.follow(Some(p), 1.0 / 60.0, 2.5);
+        // Slow: a frame moves it a little.
+        assert!((cam.target - p).length() > 3.4 && cam.dist > 9.9);
+        for _ in 0..60 * 60 {
+            cam.follow(Some(p), 1.0 / 60.0, 2.5);
+        }
+        assert_eq!((cam.target, cam.dist), (p, 10.0 * FOLLOW_ZOOM));
+        let still = cam;
+        cam.follow(Some(p), 1.0 / 60.0, 2.5);
+        assert_eq!(cam, still);
+        for _ in 0..60 * 60 {
+            cam.follow(None, 1.0 / 60.0, 2.5);
+        }
+        assert_eq!((cam.target, cam.dist), (Vec3::ZERO, 10.0));
+        cam.follow(Some(Vec3::NAN), 1.0, 2.5);
+        assert_eq!((cam.target, cam.dist), (Vec3::ZERO, 10.0));
     }
 
     #[test]

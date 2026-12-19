@@ -611,6 +611,20 @@ impl Planetarium {
         start.lerp(end, t)
     }
 
+    /// Where a host's (or a flow's far end's) planet is now, for the kiosk
+    /// director camera; None when it is not drawn.
+    pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<Vec3> {
+        use crate::kiosk_cam::Subject;
+        let ip = match s {
+            Subject::Host { ip, .. } => (*ip)?,
+            Subject::Flow { far, .. } => (*far)?,
+        };
+        self.drawn()
+            .find(|(k, p)| **k == ip && self.alpha(p) > 0.0)
+            .map(|(_, p)| p.pos)
+            .filter(|p| p.is_finite() && *p != Vec3::ZERO)
+    }
+
     fn drawn(&self) -> impl Iterator<Item = (&([u8; 16], bool), &Peer)> {
         let n = self.planet_n;
         self.peers

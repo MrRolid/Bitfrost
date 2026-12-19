@@ -40,6 +40,13 @@ pub struct KioskConfig {
     pub dwell_s: f64,
     /// Seconds an anomaly keeps its scene at least.
     pub anomaly_hold_s: f64,
+    /// The director camera follows real things in the 3D scenes
+    /// ([`crate::kiosk_cam`]); off: automatic framing only.
+    pub director_camera: bool,
+    /// Quiet hours (local time; None: never quiet).
+    pub quiet_hours: Option<QuietHours>,
+    /// Brightness during quiet hours (0.05–1).
+    pub quiet_brightness: f32,
 }
 
 impl Default for KioskConfig {
@@ -54,6 +61,128 @@ impl Default for KioskConfig {
             ],
             dwell_s: 90.0,
             anomaly_hold_s: 60.0,
+            director_camera: true,
+            quiet_hours: Some(QuietHours::DEFAULT),
+            quiet_brightness: QUIET_BRIGHTNESS,
+        }
+    }
+}
+
+/// Default brightness during quiet hours.
+pub const QUIET_BRIGHTNESS: f32 = 0.3;
+/// The brightness rises to normal for an anomaly this fast (1/e, s) …
+pub const LIFT_S: f32 = 0.3;
+/// … and dims again (or into quiet hours) this slowly.
+pub const DIM_S: f32 = 4.0;
+
+/// Quiet hours (SCENES 7.7): from `start` to `end`, minutes after local
+/// midnight; `start > end` wraps over midnight ("22:00-07:00").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuietHours {
+    pub start: u16,
+    pub end: u16,
+}
+
+impl QuietHours {
+    pub const DEFAULT: QuietHours = QuietHours {
+        start: 22 * 60,
+        end: 7 * 60,
+    };
+
+    /// "22:00-07:00" (also "22:00–07:00", "7:30-8:00"); an empty string
+    /// disables quiet hours (Ok(None)).
+    pub fn parse(s: &str) -> Result<Option<QuietHours>, String> {
+        let s = s.trim();
+        if s.is_empty() {
+            return Ok(None);
+        }
+        let err = || format!("'{s}' is not a time range like 22:00-07:00");
+        let (a, b) = s.split_once(['-', '–']).ok_or_else(err)?;
+        let hm = |t: &str| -> Option<u16> {
+            let (h, m) = t.trim().split_once(':')?;
+            if h.is_empty() || h.len() > 2 || m.len() != 2 {
+                return None;
+            }
+            let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+            (h < 24 && m < 60).then_some(h * 60 + m)
+        };
+        let (start, end) = (hm(a).ok_or_else(err)?, hm(b).ok_or_else(err)?);
+        if start == end {
+            return Err(format!(
+                "'{s}': quiet hours must not start and end at the same time"
+            ));
+        }
+        Ok(Some(QuietHours { start, end }))
+    }
+
+    /// Whether `minute` (after local midnight) is inside.
+    pub fn contains(&self, minute: u16) -> bool {
+        let m = minute % (24 * 60);
+        if self.start < self.end {
+            (self.start..self.end).contains(&m)
+        } else {
+            m >= self.start || m < self.end
+        }
+    }
+
+    /// "22:00-07:00".
+    pub fn text(&self) -> String {
+        format!(
+            "{:02}:{:02}-{:02}:{:02}",
+            self.start / 60,
+            self.start % 60,
+            self.end / 60,
+            self.end % 60
+        )
+    }
+}
+
+/// The text of `[kiosk] quiet_hours` (empty: off).
+pub fn quiet_text(q: Option<QuietHours>) -> String {
+    q.map_or(String::new(), |q| q.text())
+}
+
+/// Brightness of the kiosk screen (pure logic on a local clock given by the
+/// caller, so tests use a fake one): in quiet hours the whole picture dims
+/// to `quiet_brightness` and the sound is muted; an anomaly still shows and
+/// lifts the brightness to normal while its hold lasts, then it dims again.
+/// Screen care, not a data effect; the legend says so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Night {
+    /// Current brightness 0..1 (multiplies the panels and the HUD).
+    pub level: f32,
+    /// In quiet hours now (sound muted).
+    pub quiet: bool,
+}
+
+impl Default for Night {
+    fn default() -> Self {
+        Night {
+            level: 1.0,
+            quiet: false,
+        }
+    }
+}
+
+impl Night {
+    /// One frame: `minute` = local minutes after midnight (None: unknown,
+    /// never quiet), `anomaly`: an anomaly hold is on screen, `dt` wall
+    /// seconds. Starts at the target at once on the first call.
+    pub fn step(&mut self, cfg: &KioskConfig, minute: Option<u16>, anomaly: bool, dt: f32) {
+        self.quiet = match (cfg.quiet_hours, minute) {
+            (Some(q), Some(m)) => q.contains(m),
+            _ => false,
+        };
+        let target = if self.quiet && !anomaly {
+            cfg.quiet_brightness.clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
+        let tau = if target > self.level { LIFT_S } else { DIM_S };
+        let k = 1.0 - (-dt.max(0.0) / tau).exp();
+        self.level += (target - self.level) * k;
+        if (target - self.level).abs() < 1e-3 {
+            self.level = target;
         }
     }
 }
@@ -209,6 +338,22 @@ impl Director {
 
     fn holding(&self, now: f64) -> bool {
         now < self.hold_until
+    }
+
+    /// An anomaly holds the screen now (quiet hours lift the brightness).
+    pub fn anomaly_on_screen(&self, now: f64) -> bool {
+        self.holding(now) && matches!(self.why, Why::Anomaly(_))
+    }
+
+    /// New settings (the menu): the playlist and the times take effect
+    /// from now; the scene on screen stays.
+    pub fn set_config(&mut self, cfg: KioskConfig) {
+        if let Some(i) = cfg.playlist.iter().position(|&s| s == self.scene) {
+            self.pos = i;
+        } else {
+            self.pos = self.pos.min(cfg.playlist.len().saturating_sub(1));
+        }
+        self.cfg = cfg;
     }
 
     /// The next playlist scene with content after `pos`, other than the
@@ -465,6 +610,104 @@ mod tests {
         d.key(SceneKind::Collider, 50.0);
         let sw = run(&mut d, 50.0, 140.0, true, &[]);
         assert_eq!(sw, [(140.0, SceneKind::Planetarium, Why::Rotation)]);
+    }
+
+    #[test]
+    fn quiet_hours_parse_and_wrap_over_midnight() {
+        let q = QuietHours::parse("22:00-07:00").unwrap().unwrap();
+        assert_eq!(q, QuietHours::DEFAULT);
+        assert_eq!(q.text(), "22:00-07:00");
+        for (m, inside) in [
+            (21 * 60 + 59, false),
+            (22 * 60, true),
+            (23 * 60 + 59, true),
+            (0, true),
+            (6 * 60 + 59, true),
+            (7 * 60, false),
+            (12 * 60, false),
+        ] {
+            assert_eq!(q.contains(m), inside, "{m}");
+        }
+        let day = QuietHours::parse(" 7:30 – 12:00 ").unwrap().unwrap();
+        assert!(day.contains(8 * 60) && !day.contains(12 * 60) && !day.contains(7 * 60));
+        assert_eq!(QuietHours::parse(""), Ok(None));
+        for bad in [
+            "22-07",
+            "25:00-07:00",
+            "22:00",
+            "22:00-22:00",
+            "22:60-01:00",
+            "x",
+        ] {
+            assert!(QuietHours::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A fake clock walks through an evening, a night with an anomaly and
+    /// a morning.
+    #[test]
+    fn quiet_hours_dim_mute_and_lift_for_an_anomaly() {
+        let cfg = KioskConfig::default();
+        let mut n = Night::default();
+        let mut d = Director::new(cfg.clone(), 0.0);
+        // (local minute, sim seconds) – one frame a second; the clock jumps
+        // over the hours nothing happens in.
+        let at = |n: &mut Night, d: &Director, minute: u16, now: f64, frames: u32| {
+            for _ in 0..frames {
+                n.step(&cfg, Some(minute), d.anomaly_on_screen(now), 1.0);
+            }
+        };
+        at(&mut n, &d, 21 * 60 + 50, 0.0, 30);
+        assert_eq!((n.level, n.quiet), (1.0, false));
+        at(&mut n, &d, 22 * 60, 30.0, 1);
+        assert!(
+            n.quiet && n.level < 1.0 && n.level > QUIET_BRIGHTNESS,
+            "{n:?}"
+        );
+        at(&mut n, &d, 22 * 60 + 1, 31.0, 60);
+        assert_eq!((n.level, n.quiet), (QUIET_BRIGHTNESS, true));
+        // An anomaly at 03:00: back to normal at once for its hold …
+        all_data(&mut d, 100.0);
+        d.anomaly(Detector::PortScan, Severity::Alert, true, 100.0);
+        d.step(100.0);
+        assert!(d.anomaly_on_screen(100.0));
+        n.step(&cfg, Some(180), d.anomaly_on_screen(100.0), 1.0 / 60.0);
+        assert!(n.level > 0.3 && n.quiet, "{n:?}");
+        at(&mut n, &d, 180, 101.0, 5);
+        assert_eq!(n.level, 1.0);
+        // … still quiet (muted), then dim again after the hold.
+        assert!(n.quiet);
+        let after = 100.0 + cfg.anomaly_hold_s;
+        assert!(!d.anomaly_on_screen(after));
+        at(&mut n, &d, 181, after, 60);
+        assert_eq!(n.level, QUIET_BRIGHTNESS);
+        // Morning.
+        at(&mut n, &d, 7 * 60, after + 1.0, 5);
+        assert_eq!((n.level, n.quiet), (1.0, false));
+        // No local clock or quiet hours off: never quiet.
+        let mut n = Night::default();
+        n.step(&cfg, None, false, 10.0);
+        assert_eq!((n.level, n.quiet), (1.0, false));
+        let off = KioskConfig {
+            quiet_hours: None,
+            ..cfg.clone()
+        };
+        n.step(&off, Some(23 * 60), false, 10.0);
+        assert_eq!((n.level, n.quiet), (1.0, false));
+    }
+
+    #[test]
+    fn new_settings_keep_the_scene_on_screen() {
+        let mut d = Director::new(KioskConfig::default(), 0.0);
+        let sw = run(&mut d, 0.0, 100.0, true, &[]);
+        assert_eq!(sw, [(90.0, SceneKind::Planetarium, Why::Rotation)]);
+        d.set_config(KioskConfig {
+            playlist: vec![SceneKind::Flocks, SceneKind::Planetarium, SceneKind::Rain],
+            dwell_s: 30.0,
+            ..KioskConfig::default()
+        });
+        let sw = run(&mut d, 101.0, 130.0, true, &[]);
+        assert_eq!(sw, [(120.0, SceneKind::Rain, Why::Rotation)]);
     }
 
     #[test]

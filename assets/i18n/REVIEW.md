@@ -17,6 +17,12 @@ text **changed** (the translations were updated by machine as well).
 | ja | none |
 | zh-CN | none |
 
+## v0.11.0-rc2
+
+Added (30): `audio-quiet`, `kiosk-cam-anomaly`, `kiosk-cam-busiest`, `kiosk-cam-new-device`, `kiosk-cam-overview`, `kiosk-quiet`, `legend-burnin-body`, `legend-burnin-title`, `legend-kiosk-camera-body`, `legend-kiosk-camera-title`, `legend-quiet-body`, `legend-quiet-title`, `menu-kiosk`, `menu-kiosk-brightness`, `menu-kiosk-brightness-hint`, `menu-kiosk-camera`, `menu-kiosk-camera-hint`, `menu-kiosk-dwell`, `menu-kiosk-dwell-hint`, `menu-kiosk-hint`, `menu-kiosk-hold`, `menu-kiosk-hold-hint`, `menu-kiosk-in`, `menu-kiosk-out`, `menu-kiosk-quiet-from`, `menu-kiosk-quiet-hint`, `menu-kiosk-quiet-until`, `menu-kiosk-scene`, `menu-kiosk-scene-hint`, `menu-kiosk-seconds`.
+
+Changed (1): `help-kiosk`.
+
 ## v0.11.0-rc1
 
 Added (8): `help-kiosk`, `hud-kiosk`, `kiosk-why-anomaly`, `kiosk-why-key`, `kiosk-why-rotation`, `legend-kiosk-body`, `legend-kiosk-title`, `menu-start-kiosk`.

@@ -14,6 +14,11 @@ struct Post {
     crt: f32,
     chroma: f32,
     trails_on: f32,
+    // Output brightness (kiosk quiet hours; 1 = normal).
+    brightness: f32,
+    _p0: f32,
+    _p1: f32,
+    _p2: f32,
     bg: vec4<f32>,
 };
 
@@ -152,5 +157,6 @@ fn fs_composite(in: VOut) -> @location(0) vec4<f32> {
     // Static dither against banding in dark gradients (fixed per pixel:
     // no moving grain).
     col = col + (hash21(in.pos.xy) - 0.5) / 255.0;
+    col = col * pp.brightness;
     return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
 }

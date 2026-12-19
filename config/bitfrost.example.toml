@@ -128,6 +128,14 @@ playlist = ["rain", "planetarium", "topology", "yggdrasil", "flocks"]
 dwell = 90                # seconds per playlist scene (at least 5)
 anomaly_hold = 60         # a new anomaly switches to the scene that shows its
                           # source and keeps it at least this many seconds
+director_camera = true    # 3D scenes: the camera moves slowly to the source of an
+                          # anomaly, a new device or the busiest flow, else rests
+                          # on the overview (false: only frames the whole scene)
+quiet_hours = "22:00-07:00"   # local time; dimmed and muted ("" = never)
+quiet_brightness = 0.3    # brightness in quiet hours (0.05-1); an anomaly still
+                          # shows at full brightness for its hold
+# The HUD also shifts by a few pixels every 3 minutes and unchanged HUD text
+# dims after 10 minutes (burn-in protection; always on in kiosk mode).
 
 [devices]
 "02:00:00:00:00:01" = "Living room TV"

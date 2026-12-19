@@ -756,7 +756,10 @@ fn home_profile_same_seed_same_picture() {
 }
 
 /// Scene labels (one style for every scene) never cover each other or a
-/// HUD box, at a large and a small size.
+/// HUD box, at a large and a small size. With burn-in protection on (kiosk
+/// mode) the HUD shifts every frame here, so the 50 frames go through every
+/// offset of the cycle several times, and the labels are checked after
+/// every frame.
 #[test]
 fn labels_never_cover_each_other_or_the_hud() {
     for scene in [
@@ -785,6 +788,9 @@ fn labels_never_cover_each_other_or_the_hud() {
             o.height = h;
             o.fps = 2.0;
             o.view.scale_factor = dpi;
+            o.view.burn_in = true;
+            o.view.burn_step_s = 1.0 / o.fps as f64;
+            o.labels_every_frame = true;
             let Some(r) = run(&o) else { return };
             cleanup(&out);
             assert!(
@@ -952,6 +958,7 @@ fn launcher_menu_fits_every_page_size_and_language() {
         Page::Live,
         Page::Replay,
         Page::Settings,
+        Page::Kiosk,
         Page::Devices,
         Page::About,
     ];
@@ -980,4 +987,47 @@ fn launcher_menu_fits_every_page_size_and_language() {
             );
         }
     }
+}
+
+/// Quiet hours through the real viewer with a fake local clock: at 23:00
+/// the kiosk screen (scene, labels and HUD) gives quiet_brightness of the
+/// light of the same frame at noon (0.3 of the light is about 0.58 of the
+/// sRGB code values: 0.3^(1/2.2)); the office demo's port scan at 9.1 s
+/// brings full brightness back for its hold.
+#[test]
+fn kiosk_quiet_hours_dim_and_an_anomaly_lifts_them() {
+    fn noon() -> Option<u16> {
+        Some(12 * 60)
+    }
+    fn late() -> Option<u16> {
+        Some(23 * 60)
+    }
+    let shot = |clock: fn() -> Option<u16>, frames: u32| {
+        let out = tmp(&format!("quiet-{}-{frames}", clock().unwrap()));
+        let mut o = scene_opts("rain", out.clone(), 2, frames, false);
+        o.profile = bitfrost_probe::synth::DemoProfile::Office;
+        o.width = 480;
+        o.height = 270;
+        o.fps = 4.0;
+        o.view.kiosk = Some(bitfrost_view::kiosk::KioskConfig::default());
+        o.view.local_clock = Some(clock);
+        let r = run(&o);
+        cleanup(&out);
+        r.map(|r| r.stats.mean_luma)
+    };
+    // 8 s: before the first anomaly; 14 s: during its hold.
+    let Some(day) = shot(noon, 32) else { return };
+    let night = shot(late, 32).unwrap();
+    let k = night / day;
+    let want = bitfrost_view::kiosk::QUIET_BRIGHTNESS.powf(1.0 / 2.2);
+    assert!(
+        (want - 0.12..want + 0.12).contains(&k),
+        "night {night} / day {day} = {k}, want about {want}"
+    );
+    let day = shot(noon, 56).unwrap();
+    let lifted = shot(late, 56).unwrap();
+    assert!(
+        lifted / day > 0.9,
+        "anomaly hold at night {lifted} vs day {day}"
+    );
 }
