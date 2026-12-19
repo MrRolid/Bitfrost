@@ -1833,6 +1833,12 @@ traffic and has no address or only a quiet management address. "This host" must 
       with `--local-time 23:30` the rain dimmed with "· quiet hours"; at 80 s the topology
       map on its LLMNR hold with "overview" (the responder is not on the fresh map yet –
       the badge says what the camera does); the Kiosk page fits the window.
+- [x] CI 50508085644 (master) and 50509127599 (tag) on e660e33: rustfmt, clippy + tests
+      (Linux), check (Windows), smoke test (Windows, no GPU), cargo-deny – all success.
+- [x] Release run 50509127440 (tag v0.11.0-rc2): pre-release "Bitfrost 0.11.0-rc2"; latest
+      stays v0.10.0 – linux-x86_64 (28,358,712 B), windows-x86_64.zip (33,842,741 B),
+      AppImage (17,553,912 B), rpm (14,994,608 B), deb (14,029,848 B); every asset HTTP 200
+      anonymously.
 
 ### Notes for review (kiosk-2)
 
@@ -2199,4 +2205,4 @@ the router's MAC; the MAC-keyed identity merged it into the gateway.
 
 ## Currently working on
 
-Nothing – v0.11.0-rc2 (kiosk-2) to be released as a pre-release.
+Nothing – v0.11.0-rc2 (kiosk-2) released as a pre-release.
