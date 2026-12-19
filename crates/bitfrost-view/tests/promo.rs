@@ -121,18 +121,24 @@ fn real_values(strings: &[StringEvent], records: &[FlowRecord]) -> BTreeSet<Stri
     real
 }
 
-/// `needle` occurs in `hay` as a whole token.
+/// `needle` occurs in `hay` as a whole token. A plain word (no `.` or `:`)
+/// is not found as one group of an IPv6 address: the promo key is random
+/// per run, and a fake address's group may spell a real short value (the
+/// capture's path part "2026" as in `2001:db8:…:2026:6`).
 fn has_token(hay: &str, needle: &str) -> bool {
     let hay_l = hay.to_ascii_lowercase();
     let needle = needle.to_ascii_lowercase();
+    let word = !needle.contains(['.', ':']);
     let b = hay_l.as_bytes();
     let mut from = 0;
     while let Some(i) = hay_l[from..].find(&needle) {
         let s = from + i;
         let e = s + needle.len();
-        let before_ok = s == 0 || !(b[s - 1].is_ascii_alphanumeric() || b[s - 1] == b'.');
+        let sep = |c: u8| c.is_ascii_alphanumeric() || c == b'.' || (word && c == b':');
+        let before_ok = s == 0 || !sep(b[s - 1]);
         let after_ok = e >= b.len()
             || !(b[e].is_ascii_alphanumeric()
+                || (word && b[e] == b':')
                 || (b[e] == b'.' && b.get(e + 1).is_some_and(|c| c.is_ascii_digit())));
         if before_ok && after_ok {
             return true;
@@ -383,3 +389,17 @@ fn promo_hides_real_identifiers_in_the_3d_scenes() {
 
 /// One GPU device at a time (llvmpipe crashes with parallel devices).
 static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn token_matching() {
+    // A short real word inside a fake IPv6 address is not a leak.
+    assert!(!has_token(
+        "cdn.example.net › 2001:db8:7a7e:6e1d:fd44:641f:2026:6",
+        "2026"
+    ));
+    assert!(has_token("CWD /backups/2026", "2026"));
+    // Addresses are still found next to a port or in a sentence.
+    assert!(has_token("192.0.2.7:443 · TLS", "192.0.2.7"));
+    assert!(has_token("to 2001:db8::5 now", "2001:db8::5"));
+    assert!(!has_token("192.0.2.71", "192.0.2.7"));
+}

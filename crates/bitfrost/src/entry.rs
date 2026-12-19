@@ -1208,10 +1208,11 @@ mod tests {
     /// entry.
     #[test]
     fn kiosk_autostart_example() {
-        let file = include_str!("../../../packaging/bitfrost-kiosk.desktop");
+        // A Windows checkout may have CRLF line endings.
+        let file = include_str!("../../../packaging/bitfrost-kiosk.desktop").replace('\r', "");
         let entry: Vec<&str> = file.lines().filter(|l| !l.starts_with('#')).collect();
         assert!(entry.contains(&"Exec=bitfrost --kiosk"));
-        let readme = include_str!("../../../README.md");
+        let readme = include_str!("../../../README.md").replace('\r', "");
         let start = readme.find("```ini\n[Desktop Entry]").expect("README block");
         let block = &readme[start + "```ini\n".len()..];
         let block: Vec<&str> = block[..block.find("```").unwrap()].lines().collect();
