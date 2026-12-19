@@ -1806,6 +1806,28 @@ traffic and has no address or only a quiet management address. "This host" must 
 - [x] Legend, help, all six `.ftl` files (8 new ids, `menu-set-start-hint` changed;
       REVIEW.md), CHANGELOG. Version 0.11.0.
 
+### CI and release
+
+- [x] Local: clippy `-D warnings` (Linux and x86_64-pc-windows-gnu), rustfmt, cargo-deny,
+      all 422 tests green (1 ignored; truth tests 17 min on llvmpipe).
+- [x] Visual check (release build, `snapshot --kiosk --demo --profile office`): rain until the
+      port scan at 9.1 s, then a crossfade into the planetarium with the scanner as the rogue
+      body; badge "KIOSK · Planetarium · anomaly: Port scan", corner hint kept. Silence test
+      with `--kiosk --traffic 0` still; the Settings page fits in en, cs, ja.
+- [x] First CI on 6b64580 failed: cargo-deny (owned_ttf_parser 0.25.1 and serde_core 1.0.229
+      yanked since v0.10.0), the Windows check (the README test did not expect a CRLF
+      checkout), and an old flake in the promo test (the random promo key made a fake IPv6
+      group spell "2026", a path part of office.pcap). Fixed in d2d9ee8: owned_ttf_parser
+      0.25.3, serde 1.0.230, ab_glyph 0.2.33 (0.2.32 does not build with the new
+      owned_ttf_parser), CR stripped in the test, a plain word inside an IPv6 address no
+      longer counts as a leak (`token_matching` test).
+- [x] CI 50478316984 (master) and 50479386000 (tag) on d2d9ee8: rustfmt, clippy + tests
+      (Linux), check (Windows), smoke test (Windows, no GPU), cargo-deny – all success.
+- [x] Release run 50479386041 (tag v0.11.0-rc1): pre-release "Bitfrost 0.11.0-rc1"; latest
+      stays v0.10.0 – linux-x86_64 (28,193,776 B), windows-x86_64.zip (33,645,051 B),
+      AppImage (17,496,568 B), rpm (14,942,611 B), deb (13,979,736 B). Checked anonymously:
+      every asset HTTP 200, the binary says `bitfrost 0.11.0 beta` and lists `--kiosk`.
+
 ### Notes for review (kiosk-1)
 
 - The pointer hiding and fullscreen start are verified only by code and tests, not on a real
