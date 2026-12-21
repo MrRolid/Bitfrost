@@ -1773,6 +1773,19 @@ read with xprop / xwininfo / XFixes; every run with its own empty `XDG_CONFIG_HO
 - [x] Found and fixed: the event log showed "tag-ANOM" (the message id is lower case);
       `hud::tag_id`, test `every_ticker_tag_exists`.
 
+### 3. CI and release
+
+- [x] Local: rustfmt, clippy `-D warnings` (Linux and x86_64-pc-windows-gnu), cargo-deny, all
+      452 tests green (1 ignored).
+- [x] CI 50916166241 (master) on 9fa559b: rustfmt, clippy + tests (Linux), check (Windows),
+      smoke test (Windows, no GPU), cargo-deny – all success.
+- [x] Release run 50918226438 (tag v0.11.0): normal release "Bitfrost 0.11.0", latest, notes
+      from CHANGELOG – linux-x86_64 (28,361,784 B), windows-x86_64.zip (33,532,757 B),
+      AppImage (17,562,104 B), rpm (14,997,186 B), deb (14,030,904 B).
+- [x] Checked anonymously (curl without a token): `releases/latest` → v0.11.0, all five
+      packages downloaded with the published SHA-256, every README release link HTTP 200;
+      the binary says `bitfrost 0.11.0 beta`.
+
 ### Notes for review (kiosk-final)
 
 - Xvfb is a real X server but not a real monitor or GPU: vsync, multi-monitor setups,
