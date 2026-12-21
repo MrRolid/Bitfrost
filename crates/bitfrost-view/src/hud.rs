@@ -348,6 +348,11 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 
 const TICKER_LINES: usize = 8;
 
+/// Message id of a ticker tag (ids are lower case, the anomaly tag is not).
+pub(crate) fn tag_id(k: StrKind) -> String {
+    format!("tag-{}", k.tag().to_ascii_lowercase())
+}
+
 fn lin(vc: VisualClass, p: &Palette, a: f32) -> [f32; 4] {
     let l = p.color(vc).linear();
     [l[0], l[1], l[2], a]
@@ -863,7 +868,7 @@ impl Hud {
             let mut ly = ty0 + m * 0.5;
             for (i, l) in visible[start..].iter().enumerate() {
                 let n = l.typed.floor() as usize;
-                let tag = ui.t(&format!("tag-{}", l.tag.tag()));
+                let tag = ui.t(&tag_id(l.tag));
                 let tag_cols = text_cols(&tag).max(4);
                 let col = if l.notice {
                     [NOTICE_RGB[0], NOTICE_RGB[1], NOTICE_RGB[2], 1.0]

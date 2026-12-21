@@ -5,7 +5,7 @@
 > Author and committer: Martin Vorel <martin@vorel.eu>. No Co-Authored-By or any other
 > co-author or tool attribution.
 
-Current milestone: **v0.11.0-rc2 – kiosk mode, part 2** (2026-12-19).
+Current milestone: **v0.11.0 – kiosk mode** (2026-12-21), a normal release marked latest.
 v0.10.0 (2026-12-06) is the first public release; the private development history (all rc
 tags before it) is archived in a separate private repository.
 
@@ -27,7 +27,7 @@ cargo build --release
 ./target/release/bitfrost snapshot --replay tests/pcap/office.pcap --out x.png
 ./target/release/bitfrost snapshot --scene rain --demo --size 1920x1080 --out x.png
 ./target/release/bitfrost snapshot --scene planetarium --scan --frames 600 --out x.png   # also: collider
-./target/release/bitfrost demo --sound                  # start with sound on (otherwise muted, M toggles)
+./target/release/bitfrost demo --mute                   # start muted (sound is on by default, M toggles)
 ./target/release/bitfrost audio-render --demo --seconds 60 --out x.wav   # offline audio to WAV
 ./target/release/bitfrost audio-render --replay capture.pcap --scale dorian --bpm 96 --out y.wav
 ./target/release/bitfrost demo --traffic 1             # demo traffic 0 silence · 1 calm · 2 normal · 3 busy
@@ -41,7 +41,7 @@ cargo build --release
 
 Sound keys: **M** toggles on/mute, **+ / −** volume in 10 % steps. Configuration: the `[audio]` section
 in `~/.config/bitfrost/bitfrost.toml` or `--config file` (see `config/bitfrost.example.toml`);
-the `--sound --volume --scale --bpm` flags take precedence.
+the `--mute --volume --scale --bpm` flags take precedence.
 
 Building on Linux needs ALSA for sound (`libasound2-dev` because of pkg-config). Without it:
 `cargo build --release -p bitfrost --no-default-features` (no live sound, `audio-render` works).
@@ -1733,6 +1733,53 @@ traffic and has no address or only a quiet management address. "This host" must 
 - The Watcher uses only the explicit `--local-net` nets, not the ARP/DHCP-learned ones.
 - `bitfrost watch` prints no mode line (the HUD and diag do).
 
+## Kiosk-final – kiosk mode on a real X server – done (v0.11.0)
+
+### 1. Labels avoid the HUD of their own frame
+
+- [x] `Viewer::frame` is split: ingest, tick and camera for every panel, then `Hud::build`
+      (once), then the labels and `renderer.prepare`. The labels avoid `Hud::boxes` where this
+      frame draws them, so a box that appears, grows or moves is never covered, not even for
+      one frame. The burn-in compensation (`burn_prev`, `hud_shift`) is gone with it.
+- [x] `SnapshotOptions::labels_every_frame` checks every box in every frame (it used to skip
+      the boxes that changed for a layout reason). `labels_never_cover_each_other_or_the_hud`
+      uses it; the new `labels_avoid_the_hud_boxes_of_their_own_frame` runs the office demo
+      without the burn-in shift for 40 s (anomaly box growing, kiosk badge changing, an info
+      card opened by a click). Both are one test per scene now. Mutation run: on the old
+      code both fail (the card covered in the frame it opened, the anomaly box in the frame
+      it grew); on the new code all 13 pass.
+
+### 2. Verified on a real X server
+
+Release build under Xvfb (1280×720) with openbox and lavapipe, driven by xdotool (XTEST),
+read with xprop / xwininfo / XFixes; every run with its own empty `XDG_CONFIG_HOME`.
+
+- [x] `bitfrost --kiosk demo`: `_NET_WM_STATE_FULLSCREEN`, geometry 1280×720 at 0,0, no menu;
+      the pointer is hidden at start, shows on motion and hides 3.1–3.4 s after it; F10 and
+      Esc open the menu (pointer visible), Esc in the menu returns to the fullscreen kiosk.
+- [x] First 2 minutes: port scan → planetarium about 20 s after start, rotation → topology map
+      before 2 min (the machine was loaded; the simulated clock runs slower than real time
+      when frames take longer than its step limit).
+- [x] Quiet hours, local time 23:30 through `TZ`, against a run at 12:00: the HUD title at 0.59
+      of the code values (0.3 of the light), full brightness during the port scan's hold,
+      dimmed again after it. Sound: an ALSA `file` device recorded what the app plays –
+      at noon a peak of 0.20, at 23:30 only zeros.
+- [x] Language with an empty config directory: `LANG=cs_CZ.UTF-8` Czech, `LANG=fr_FR.UTF-8`
+      English.
+- [x] Found and fixed: on X11 a fullscreen start showed a decorated 1600×900 window until the
+      first slow frame was done (9 s here; winit asks for fullscreen only after the first
+      visibility event). `WindowState::fs_show`: no frame is drawn until the window is
+      visible, at most `FS_SHOW_WAIT` = 1 s; now fullscreen the first time it is seen mapped.
+- [x] Found and fixed: the event log showed "tag-ANOM" (the message id is lower case);
+      `hud::tag_id`, test `every_ticker_tag_exists`.
+
+### Notes for review (kiosk-final)
+
+- Xvfb is a real X server but not a real monitor or GPU: vsync, multi-monitor setups,
+  Wayland and other window managers are not covered.
+- On a software renderer the window appears only after the first frame (2–18 s here,
+  depending on the load); the log is the only sign of life until then.
+
 ## Kiosk-2 – kiosk mode, part 2 – done (v0.11.0-rc2)
 
 ### 1. Director camera (SCENES 7.2, 0.1/9)
@@ -1842,7 +1889,7 @@ traffic and has no address or only a quiet management address. "This host" must 
 
 ### Notes for review (kiosk-2)
 
-- Pre-existing, unchanged: a HUD box that appears, grows or moves for a layout reason
+- Fixed in kiosk-final: a HUD box that appears, grows or moves for a layout reason
   (the anomaly box, a panel title) is avoided by the labels from the next frame on, so for
   one frame a label can touch it. The per-frame label check therefore covers the boxes
   the burn-in shift alone moved; the last frame checks everything as before.
@@ -2205,4 +2252,4 @@ the router's MAC; the MAC-keyed identity merged it into the gateway.
 
 ## Currently working on
 
-Nothing – v0.11.0-rc2 (kiosk-2) released as a pre-release.
+Nothing – v0.11.0 released.

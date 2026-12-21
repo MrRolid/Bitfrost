@@ -381,6 +381,34 @@ mod tests {
 
     /// Every id the Watcher's notes can carry has a message: detectors,
     /// severities, rules, evidence fields and summary words.
+    /// Every kind of ticker line has its tag (the anomaly tag was shown as
+    /// the raw id "tag-ANOM" up to v0.11.0-rc2).
+    #[test]
+    fn every_ticker_tag_exists() {
+        use bitfrost_core::StrKind::*;
+        for lang in Lang::ALL {
+            let i = I18n::new(lang);
+            for k in [
+                Dns,
+                Sni,
+                Alpn,
+                Device,
+                Dhcp,
+                Banner,
+                Http,
+                Arp,
+                Process,
+                Anomaly,
+                File,
+                Fingerprint,
+                Vpn,
+            ] {
+                let id = crate::hud::tag_id(k);
+                assert!(!i.t(&id).starts_with("tag-"), "{lang:?}: no message {id}");
+            }
+        }
+    }
+
     #[test]
     fn every_watcher_id_exists() {
         use bitfrost_core::watch::{Detector, FIELD_IDS, RULES, Severity, WORDS};

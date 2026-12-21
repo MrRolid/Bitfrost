@@ -342,9 +342,6 @@ pub struct Viewer {
     pub night: kiosk::Night,
     /// Local minutes after midnight and the clock of the last reading.
     local_min: (f64, Option<u16>),
-    /// Burn-in shift of the HUD boxes of the last frame (labels avoid
-    /// them where this frame's HUD will be).
-    burn_prev: [f32; 2],
 }
 
 impl Viewer {
@@ -458,7 +455,6 @@ impl Viewer {
             cam_follow: None,
             night: kiosk::Night::default(),
             local_min: (f64::NEG_INFINITY, None),
-            burn_prev: [0.0; 2],
         };
         if let Some(cfg) = v.opts.kiosk.clone() {
             // The first panel (created below) starts on the playlist's
@@ -1713,7 +1709,6 @@ impl Viewer {
         let multi = visible.len() > 1;
         let overlay_open = self.show_help || self.show_legend || self.menu.open;
         let burn = self.burn_offset(clock);
-        let burn_now = burn.unwrap_or([0.0; 2]);
         let preset = self.qauto.preset;
         for (vi, &i) in visible.iter().enumerate() {
             let orbit = frozen && i == self.active;
@@ -1908,104 +1903,7 @@ impl Viewer {
                 }
             }
 
-            // Panel text: labels, 3D axis labels.
             p.camera = p.frame_camera();
-            p.text.clear();
-            if self.batch.record.is_some() && p.text.record.is_none() {
-                p.text.record = Some(Vec::new());
-            }
-            // HUD boxes of the last frame over this panel, in panel px,
-            // moved to where the burn-in shift puts them this frame.
-            let (sx, sy) = (
-                burn_now[0] - self.burn_prev[0],
-                burn_now[1] - self.burn_prev[1],
-            );
-            let avoid: Vec<[f32; 4]> = self
-                .hud
-                .boxes
-                .borrow()
-                .iter()
-                .map(|(_, b)| [b[0] - p.vp.x + sx, b[1] - p.vp.y + sy, b[2], b[3]])
-                .filter(|b| {
-                    b[0] < p.vp.w && b[1] < p.vp.h && b[0] + b[2] > 0.0 && b[1] + b[3] > 0.0
-                })
-                .collect();
-            let cx = LabelCtx {
-                atlas: &self.atlas,
-                ui: &self.ui,
-                view_proj: p.camera.view_proj,
-                w: p.vp.w,
-                h: p.vp.h,
-                avoid,
-                hosts: &self.hosts,
-                selected: self.selected,
-                dpi: self.opts.scale_factor,
-            };
-            self.label_px = cx.font_size();
-            if !overlay_open {
-                match &p.scene {
-                    SceneImpl::Rain(r) => {
-                        if self.opts.labels && !p.bt.active() {
-                            r.labels(
-                                pnow,
-                                &mut p.text,
-                                &cx,
-                                &self.flow_info,
-                                self.opts.label_count,
-                            );
-                        }
-                    }
-                    SceneImpl::Waterfall(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Trigram(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Planetarium(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Collider(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Yggdrasil(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Flocks(s) => s.labels(&mut p.text, &cx),
-                    SceneImpl::Topology(s) => s.labels(&mut p.text, &cx),
-                }
-            }
-            if let Some(rec) = &mut self.batch.record
-                && let Some(r) = &mut p.text.record
-            {
-                rec.append(r);
-            }
-            let empty = WavesGpu::default();
-            let waves = match &p.scene {
-                SceneImpl::Rain(r) => r.waves(pnow),
-                _ => empty,
-            };
-            let (glitch, glitch_seed) = match &p.scene {
-                SceneImpl::Rain(r) if r.glitch >= self.alert_glitch => {
-                    (r.glitch.min(1.0), r.glitch_seed)
-                }
-                _ => (self.alert_glitch.min(1.0), self.alert_seed),
-            };
-            // Quiet hours dim the labels with the scene.
-            let bright = self.night.level;
-            if bright < 1.0 {
-                for it in &mut p.text.items {
-                    for c in &mut it.color[..3] {
-                        *c *= bright;
-                    }
-                }
-            }
-            let params = FrameParams {
-                brightness: bright,
-                time: pnow as f32,
-                dt: dt as f32,
-                post_dt: if p.bt.active() {
-                    wall_dt.clamp(0.0, 0.1) as f32
-                } else {
-                    dt as f32
-                },
-                post: self.opts.post,
-                glitch,
-                glitch_seed,
-                waves: &waves,
-                text: &p.text.items,
-                camera: p.camera,
-            };
-            p.renderer.prepare(&self.ctx, &self.atlas, &params);
         }
 
         self.stats.drained = drained as u32;
@@ -2189,7 +2087,106 @@ impl Viewer {
             &info,
             &self.ui,
         );
-        self.burn_prev = burn_now;
+        // Scene labels last: the HUD is laid out by now, so they keep off
+        // its boxes where this frame draws them (a box that just appeared,
+        // grew or moved included).
+        for &i in &visible {
+            let p = &mut self.panels[i];
+            let pnow = p.sim_time;
+            // Panel text: labels, 3D axis labels.
+            p.text.clear();
+            if self.batch.record.is_some() && p.text.record.is_none() {
+                p.text.record = Some(Vec::new());
+            }
+            // HUD boxes of this frame over this panel, in panel px.
+            let avoid: Vec<[f32; 4]> = self
+                .hud
+                .boxes
+                .borrow()
+                .iter()
+                .map(|(_, b)| [b[0] - p.vp.x, b[1] - p.vp.y, b[2], b[3]])
+                .filter(|b| {
+                    b[0] < p.vp.w && b[1] < p.vp.h && b[0] + b[2] > 0.0 && b[1] + b[3] > 0.0
+                })
+                .collect();
+            let cx = LabelCtx {
+                atlas: &self.atlas,
+                ui: &self.ui,
+                view_proj: p.camera.view_proj,
+                w: p.vp.w,
+                h: p.vp.h,
+                avoid,
+                hosts: &self.hosts,
+                selected: self.selected,
+                dpi: self.opts.scale_factor,
+            };
+            self.label_px = cx.font_size();
+            if !overlay_open {
+                match &p.scene {
+                    SceneImpl::Rain(r) => {
+                        if self.opts.labels && !p.bt.active() {
+                            r.labels(
+                                pnow,
+                                &mut p.text,
+                                &cx,
+                                &self.flow_info,
+                                self.opts.label_count,
+                            );
+                        }
+                    }
+                    SceneImpl::Waterfall(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Trigram(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Planetarium(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Collider(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Yggdrasil(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Flocks(s) => s.labels(&mut p.text, &cx),
+                    SceneImpl::Topology(s) => s.labels(&mut p.text, &cx),
+                }
+            }
+            if let Some(rec) = &mut self.batch.record
+                && let Some(r) = &mut p.text.record
+            {
+                rec.append(r);
+            }
+            let empty = WavesGpu::default();
+            let waves = match &p.scene {
+                SceneImpl::Rain(r) => r.waves(pnow),
+                _ => empty,
+            };
+            let (glitch, glitch_seed) = match &p.scene {
+                SceneImpl::Rain(r) if r.glitch >= self.alert_glitch => {
+                    (r.glitch.min(1.0), r.glitch_seed)
+                }
+                _ => (self.alert_glitch.min(1.0), self.alert_seed),
+            };
+            // Quiet hours dim the labels with the scene.
+            let bright = self.night.level;
+            if bright < 1.0 {
+                for it in &mut p.text.items {
+                    for c in &mut it.color[..3] {
+                        *c *= bright;
+                    }
+                }
+            }
+            let params = FrameParams {
+                brightness: bright,
+                time: pnow as f32,
+                dt: dt as f32,
+                post_dt: if p.bt.active() {
+                    wall_dt.clamp(0.0, 0.1) as f32
+                } else {
+                    dt as f32
+                },
+                post: self.opts.post,
+                glitch,
+                glitch_seed,
+                waves: &waves,
+                text: &p.text.items,
+                camera: p.camera,
+            };
+            p.renderer.prepare(&self.ctx, &self.atlas, &params);
+        }
+
         if self.menu.open {
             let settings = self.ui_settings();
             let running = self.running.then(|| self.feed_name.clone());
@@ -2399,11 +2396,6 @@ impl Viewer {
 
     /// Scene labels of the last frame (window px) and every place where one
     /// covers another label or a HUD box (tests, snapshots).
-    /// The burn-in shift of the HUD in the last frame (px).
-    pub fn hud_shift(&self) -> [f32; 2] {
-        self.burn_prev
-    }
-
     pub fn label_report(&self) -> (Vec<[f32; 4]>, Vec<String>) {
         let hud = self.hud.boxes.borrow();
         let mut labels: Vec<[f32; 4]> = Vec::new();

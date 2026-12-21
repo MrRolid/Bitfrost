@@ -59,6 +59,10 @@ struct WindowState {
     menu_was_open: bool,
     /// The pointer is visible (as last set).
     pointer_shown: bool,
+    /// Started in fullscreen: the window was shown at this time and no
+    /// frame is drawn until the window system has it on screen (see
+    /// [`FS_SHOW_WAIT`]).
+    fs_show: Option<Instant>,
     /// Last pointer movement (kiosk mode hides it after
     /// [`crate::kiosk::CURSOR_HIDE_S`]).
     pointer_moved: Option<Instant>,
@@ -88,6 +92,12 @@ impl WindowState {
 
 /// Longest wait for a fullscreen transition before F works again.
 const FS_TRANSITION: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Longest wait for the first showing of a fullscreen window. On X11 winit
+/// asks the window manager for fullscreen only when it has processed the
+/// window's first visibility event; a slow frame drawn before that would
+/// leave a decorated normal window on screen for as long as it takes.
+const FS_SHOW_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// Window resizes are applied to the render targets once the size has been
 /// stable this long (seconds).
@@ -205,6 +215,7 @@ impl App {
             fs_transition: None,
             menu_was_open: false,
             pointer_shown: !self.opts.fullscreen,
+            fs_show: None,
             pointer_moved: None,
         });
         // First frame while still invisible, then show the window. If the
@@ -216,6 +227,7 @@ impl App {
         {
             st.window.set_visible(true);
             st.shown = true;
+            st.fs_show = self.opts.fullscreen.then(Instant::now);
             st.window.request_redraw();
         }
         Ok(())
@@ -247,6 +259,12 @@ impl App {
             t.elapsed() > FS_TRANSITION || st.window.fullscreen().is_some() == want
         }) {
             st.fs_transition = None;
+        }
+        if let Some(t) = st.fs_show {
+            if st.window.is_visible() == Some(false) && t.elapsed() < FS_SHOW_WAIT {
+                return false;
+            }
+            st.fs_show = None;
         }
         if st.viewer.take_surface_reset() {
             let s = st.window.inner_size();

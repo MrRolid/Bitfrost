@@ -19,7 +19,7 @@ pub struct LabelCtx<'a> {
     /// Panel size (px).
     pub w: f32,
     pub h: f32,
-    /// HUD boxes over this panel, in panel px (from the last frame).
+    /// This frame's HUD boxes over this panel, in panel px.
     pub avoid: Vec<[f32; 4]>,
     pub hosts: &'a HostDir,
     /// Pick id of the selected flow (0 = none).

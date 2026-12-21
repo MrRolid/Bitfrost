@@ -62,7 +62,7 @@ pub struct SnapshotOptions {
     /// `--mode --gateway --local-net` for a replay source (rc7).
     pub capture: bitfrost_core::netmodel::NetConfig,
     /// Check the labels against each other and the HUD after every frame,
-    /// not only the last (burn-in shifts, v0.11).
+    /// not only the last (v0.11).
     pub labels_every_frame: bool,
 }
 
@@ -216,8 +216,6 @@ pub fn run_snapshot(opts: &SnapshotOptions) -> Result<SnapshotReport> {
     let mut menu_first_frame = false;
     let mut gpu_ms = Vec::new();
     let mut every_frame: Vec<String> = Vec::new();
-    let mut prev_boxes: Vec<(String, [f32; 4])> = Vec::new();
-    let mut prev_shift = [0.0f32; 2];
     for i in 1..=frames {
         let f0 = std::time::Instant::now();
         if opts.freeze_at == Some(i) {
@@ -259,41 +257,9 @@ pub fn run_snapshot(opts: &SnapshotOptions) -> Result<SnapshotReport> {
             capture::write_png(std::path::Path::new(&p), opts.width, opts.height, &rgba)?;
         }
         if opts.labels_every_frame && i < frames {
-            // Labels are placed before the HUD of the same frame: they
-            // avoid the last frame's boxes, moved by the burn-in shift. A
-            // box that appeared, grew or moved for another reason this
-            // frame is avoided from the next frame on (as before burn-in
-            // protection), so here only the boxes the shift alone moved
-            // are checked (the last frame checks everything).
-            let (labels, _) = viewer.label_report();
-            let hud = viewer.hud_boxes();
-            let shift = viewer.hud_shift();
-            let (dx, dy) = (shift[0] - prev_shift[0], shift[1] - prev_shift[1]);
-            let same = |n: &str, b: &[f32; 4]| {
-                prev_boxes.iter().any(|(pn, pb): &(String, [f32; 4])| {
-                    pn == n
-                        && (pb[0] + dx - b[0]).abs() < 0.01
-                        && (pb[1] + dy - b[1]).abs() < 0.01
-                        && (pb[2] - b[2]).abs() < 0.01
-                        && (pb[3] - b[3]).abs() < 0.01
-                })
-            };
-            let shrink = |b: [f32; 4]| [b[0] + 0.5, b[1] + 0.5, b[2] - 1.0, b[3] - 1.0];
-            for (k, a) in labels.iter().enumerate() {
-                for b in &labels[k + 1..] {
-                    if crate::labelstyle::overlaps(shrink(*a), shrink(*b)) {
-                        every_frame.push(format!("frame {i}: label {a:?} covers label {b:?}"));
-                    }
-                }
-                for (n, b) in hud.iter().filter(|(n, b)| same(n, b)) {
-                    if crate::labelstyle::overlaps(shrink(*a), *b) {
-                        every_frame.push(format!("frame {i}: label {a:?} covers {n} {b:?}"));
-                    }
-                }
-            }
+            let (_, bad) = viewer.label_report();
+            every_frame.extend(bad.into_iter().map(|m| format!("frame {i}: {m}")));
             every_frame.truncate(64);
-            prev_boxes = hud;
-            prev_shift = shift;
         }
         // Keep the queue bounded on slow (software) adapters.
         let _ = viewer.ctx.device.poll(wgpu::PollType::wait_indefinitely());

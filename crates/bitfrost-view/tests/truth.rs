@@ -760,62 +760,102 @@ fn home_profile_same_seed_same_picture() {
 /// mode) the HUD shifts every frame here, so the 50 frames go through every
 /// offset of the cycle several times, and the labels are checked after
 /// every frame.
-#[test]
-fn labels_never_cover_each_other_or_the_hud() {
-    for scene in [
-        "rain",
-        "waterfall",
-        "trigram",
-        "planetarium",
-        "collider",
-        "yggdrasil",
-        "flocks",
-        "topology",
+fn labels_never_cover(scene: &str) {
+    // Display scale factors 1.0, 1.5 and 2.0 (labels grow with the
+    // display but stay in proportion to the panel).
+    for (w, h, dpi) in [
+        (960u32, 540u32, 1.0f32),
+        (480, 270, 1.0),
+        (960, 540, 1.5),
+        (960, 540, 2.0),
+        (480, 270, 2.0),
     ] {
-        // Display scale factors 1.0, 1.5 and 2.0 (labels grow with the
-        // display but stay in proportion to the panel).
-        for (w, h, dpi) in [
-            (960u32, 540u32, 1.0f32),
-            (480, 270, 1.0),
-            (960, 540, 1.5),
-            (960, 540, 2.0),
-            (480, 270, 2.0),
-        ] {
-            let out = tmp(&format!("labels-{scene}-{w}-{dpi}"));
-            let mut o = scene_opts(scene, out.clone(), 2, 50, false);
-            o.profile = bitfrost_probe::synth::DemoProfile::Home;
-            o.width = w;
-            o.height = h;
-            o.fps = 2.0;
-            o.view.scale_factor = dpi;
-            o.view.burn_in = true;
-            o.view.burn_step_s = 1.0 / o.fps as f64;
-            o.labels_every_frame = true;
-            let Some(r) = run(&o) else { return };
-            cleanup(&out);
-            assert!(
-                r.label_overlaps.is_empty(),
-                "{scene} {w}x{h} @{dpi}: {:#?}",
-                r.label_overlaps
-            );
-            let want = bitfrost_view::labelstyle::font_size(w as f32, h as f32, dpi);
-            assert!(
-                (r.label_px - want).abs() < 1e-3,
-                "{scene} {w}x{h} @{dpi}: {} px, want {want}",
-                r.label_px
-            );
-            assert!(
-                r.label_px <= h as f32 * bitfrost_view::labelstyle::MAX_SHARE + 1e-3
-                    || r.label_px == bitfrost_view::labelstyle::FLOOR_PX,
-                "{scene} {w}x{h} @{dpi}: {} px is too large for the panel",
-                r.label_px
-            );
-            if w == 960 && dpi == 1.0 && scene != "rain" {
-                assert!(r.labels > 0, "{scene}: no labels");
-            }
+        let out = tmp(&format!("labels-{scene}-{w}-{dpi}"));
+        let mut o = scene_opts(scene, out.clone(), 2, 50, false);
+        o.profile = bitfrost_probe::synth::DemoProfile::Home;
+        o.width = w;
+        o.height = h;
+        o.fps = 2.0;
+        o.view.scale_factor = dpi;
+        o.view.burn_in = true;
+        o.view.burn_step_s = 1.0 / o.fps as f64;
+        o.labels_every_frame = true;
+        let Some(r) = run(&o) else { return };
+        cleanup(&out);
+        assert!(
+            r.label_overlaps.is_empty(),
+            "{scene} {w}x{h} @{dpi}: {:#?}",
+            r.label_overlaps
+        );
+        let want = bitfrost_view::labelstyle::font_size(w as f32, h as f32, dpi);
+        assert!(
+            (r.label_px - want).abs() < 1e-3,
+            "{scene} {w}x{h} @{dpi}: {} px, want {want}",
+            r.label_px
+        );
+        assert!(
+            r.label_px <= h as f32 * bitfrost_view::labelstyle::MAX_SHARE + 1e-3
+                || r.label_px == bitfrost_view::labelstyle::FLOOR_PX,
+            "{scene} {w}x{h} @{dpi}: {} px is too large for the panel",
+            r.label_px
+        );
+        if w == 960 && dpi == 1.0 && scene != "rain" {
+            assert!(r.labels > 0, "{scene}: no labels");
         }
     }
 }
+
+/// HUD boxes that appear, grow or move because of the layout – the anomaly
+/// box growing with the office demo's anomalies, the kiosk badge changing
+/// with the scene and the camera, an info card opened by a click – are
+/// avoided by the labels in the very frame they change, not one later.
+/// Every frame is checked, without the burn-in shift moving anything.
+fn labels_avoid_this_frame(scene: &str) {
+    let kiosk = scene == "rain";
+    for (w, h, dpi) in [(960u32, 540u32, 1.0f32), (480, 270, 2.0)] {
+        let out = tmp(&format!("labels-now-{scene}-{w}"));
+        let mut o = scene_opts(scene, out.clone(), 3, 160, false);
+        o.profile = bitfrost_probe::synth::DemoProfile::Office;
+        o.width = w;
+        o.height = h;
+        o.fps = 4.0;
+        o.view.scale_factor = dpi;
+        if kiosk {
+            o.view.kiosk = Some(bitfrost_view::kiosk::KioskConfig::default());
+        }
+        // Clicking the newest anomaly opens its card (if the box is there).
+        o.click = Some((120, w as f32 * 0.8, h as f32 * 0.9));
+        o.labels_every_frame = true;
+        let Some(r) = run(&o) else { return };
+        cleanup(&out);
+        assert!(
+            r.hud_boxes.iter().any(|(n, _)| n == "anomalies"),
+            "{scene}: no anomaly box, nothing grew: {:?}",
+            r.hud_boxes
+        );
+        assert!(
+            r.label_overlaps.is_empty(),
+            "{scene} {w}x{h} @{dpi}: {:#?}",
+            r.label_overlaps
+        );
+    }
+}
+
+/// One test per scene (they can run in separate processes).
+macro_rules! per_scene {
+    ($name:ident, $check:ident: $($scene:ident),+) => {
+        mod $name {
+            $(#[test]
+            fn $scene() {
+                super::$check(stringify!($scene));
+            })+
+        }
+    };
+}
+per_scene!(labels_never_cover_each_other_or_the_hud, labels_never_cover:
+    rain, waterfall, trigram, planetarium, collider, yggdrasil, flocks, topology);
+per_scene!(labels_avoid_the_hud_boxes_of_their_own_frame, labels_avoid_this_frame:
+    rain, planetarium, yggdrasil, flocks, topology);
 
 /// The info card (and the anomaly card, the same box) is on top of every
 /// scene label: its area is a HUD box, labels keep out of it, and a label

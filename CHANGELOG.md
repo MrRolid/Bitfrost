@@ -4,6 +4,41 @@ Bitfrost is a beta until 1.0. 0.10.0 is the first public release; the
 earlier versions were private pre-releases. Versions before 0.6.0 were named
 after milestones only.
 
+## v0.11.0 – 2026-12-21 – kiosk mode
+
+A normal release (0.11.0-rc1 and rc2 plus three fixes). New for users:
+
+- **Kiosk mode** for a lobby, kitchen or lab screen: `bitfrost --kiosk` (also
+  with `demo`, `run`, `replay`) or Settings → start mode "kiosk".
+  Fullscreen without the menu, the pointer hidden after 3 s; `F10` / `Esc`
+  open the menu. The scenes take turns, driven by the data and never at
+  random: a new anomaly brings up the scene that shows its source, a scene
+  with nothing to show is skipped, and without traffic nothing switches. The
+  HUD badge says what is on screen and why.
+- **Director camera**: in the 3D scenes the camera glides to the source of
+  the current anomaly, a new device or the busiest flow, else it rests on
+  the overview.
+- **Quiet hours** (22:00–07:00 local time by default): the picture dims and
+  the sound is muted; an anomaly brings full brightness back while it shows.
+- **Burn-in protection**: the HUD moves by a few pixels every 3 minutes and
+  boxes that do not change for 10 minutes dim.
+- **Language from the system** at the first start, when it is one of the six
+  languages; `--lang`, the config, Settings and `F2` win.
+- All of it is in Settings → Kiosk mode and `[kiosk]` in the config; see
+  "Lobby screen" in the README, with an autostart example.
+
+### Fixed (since rc2)
+- When a HUD box appeared, grew or moved (the anomaly box, an info card, the
+  kiosk badge), a scene label could cover it for one frame. Labels are now
+  placed after the HUD of the same frame is laid out, and the tests check
+  every box in every frame.
+- Starting in fullscreen (`--kiosk`, `--fullscreen`) on X11 showed a normal,
+  decorated window until the first slow frame was drawn – a short flash on a
+  GPU, seconds on a software renderer. Drawing now waits until the window is
+  on screen and fullscreen is requested.
+- The event log showed anomalies with the raw text "tag-ANOM" instead of
+  their tag.
+
 ## v0.11.0-rc2 – 2026-12-19 – kiosk mode (part 2)
 
 ### Added

@@ -12,8 +12,7 @@ random**: speed, size, brightness, colour and sound all come from the data
 they build real Ethernet frames that go through the same classifier and the
 same detectors as a live capture.
 
-> **Beta.** Bitfrost 0.10 is the first public release and still a beta.
-> Things change between versions.
+> **Beta.** Bitfrost 0.11 is still a beta. Things change between versions.
 >
 > **Legal note.** Capture traffic only on networks you own or are explicitly
 > authorized to monitor. Recording other people's traffic may be illegal where
@@ -210,17 +209,17 @@ clicks), **Minimal** (only anomalies and returning devices) and **Off**.
 
 ## Install
 
-Download version 0.10.0 from the
-[release page](https://github.com/MrRolid/Bitfrost/releases/tag/v0.10.0)
+Download version 0.11.0 from the
+[release page](https://github.com/MrRolid/Bitfrost/releases/tag/v0.11.0)
 (newer versions: [latest release](https://github.com/MrRolid/Bitfrost/releases/latest)):
 
 | File | For |
 |---|---|
-| [`bitfrost_0.10.0_amd64.deb`](https://github.com/MrRolid/Bitfrost/releases/download/v0.10.0/bitfrost_0.10.0_amd64.deb) | Debian 11+, Ubuntu 20.04+ and derivatives: `sudo apt install ./bitfrost_0.10.0_amd64.deb` |
-| [`bitfrost-0.10.0.x86_64.rpm`](https://github.com/MrRolid/Bitfrost/releases/download/v0.10.0/bitfrost-0.10.0.x86_64.rpm) | Fedora, openSUSE, RHEL 9 and similar: `sudo dnf install ./bitfrost-0.10.0.x86_64.rpm` |
-| [`Bitfrost-0.10.0-x86_64.AppImage`](https://github.com/MrRolid/Bitfrost/releases/download/v0.10.0/Bitfrost-0.10.0-x86_64.AppImage) | any distribution: `chmod +x` and run. Demo and replay only (see Permissions) |
-| [`bitfrost-0.10.0-linux-x86_64`](https://github.com/MrRolid/Bitfrost/releases/download/v0.10.0/bitfrost-0.10.0-linux-x86_64) | the bare binary |
-| [`bitfrost-0.10.0-windows-x86_64.zip`](https://github.com/MrRolid/Bitfrost/releases/download/v0.10.0/bitfrost-0.10.0-windows-x86_64.zip) | Windows 10/11: demo and pcap replay; no live capture yet; provided as is, CI-tested only |
+| [`bitfrost_0.11.0_amd64.deb`](https://github.com/MrRolid/Bitfrost/releases/download/v0.11.0/bitfrost_0.11.0_amd64.deb) | Debian 11+, Ubuntu 20.04+ and derivatives: `sudo apt install ./bitfrost_0.11.0_amd64.deb` |
+| [`bitfrost-0.11.0.x86_64.rpm`](https://github.com/MrRolid/Bitfrost/releases/download/v0.11.0/bitfrost-0.11.0.x86_64.rpm) | Fedora, openSUSE, RHEL 9 and similar: `sudo dnf install ./bitfrost-0.11.0.x86_64.rpm` |
+| [`Bitfrost-0.11.0-x86_64.AppImage`](https://github.com/MrRolid/Bitfrost/releases/download/v0.11.0/Bitfrost-0.11.0-x86_64.AppImage) | any distribution: `chmod +x` and run. Demo and replay only (see Permissions) |
+| [`bitfrost-0.11.0-linux-x86_64`](https://github.com/MrRolid/Bitfrost/releases/download/v0.11.0/bitfrost-0.11.0-linux-x86_64) | the bare binary |
+| [`bitfrost-0.11.0-windows-x86_64.zip`](https://github.com/MrRolid/Bitfrost/releases/download/v0.11.0/bitfrost-0.11.0-windows-x86_64.zip) | Windows 10/11: demo and pcap replay; no live capture yet; provided as is, CI-tested only |
 
 The packages install `/usr/bin/bitfrost`, a desktop entry, an icon and the
 man page `bitfrost(1)`, and grant the capture capabilities (below).
