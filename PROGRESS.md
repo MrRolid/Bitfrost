@@ -1828,6 +1828,19 @@ traffic and has no address or only a quiet management address. "This host" must 
       frames per second) the window's clock runs slower than the demo's and the queue's timing
       shifts (known since v0.11.0).
 
+- [x] Settings → Detectors in the same window, by keyboard: "Unencrypted login" off is saved in
+      `settings.toml` and the running demo gives no login alert, the DNS tunnel still comes.
+
+### 7. CI and release
+
+- [x] Local: clippy (Linux and the Windows target), fmt, cargo deny, every test program, all 38
+      truth tests.
+- [x] CI run 51174162896 (f16ca61) failed on Linux: the lost notes of a fast replay, see 5. CI run
+      51177469884 (17da6d4): green on Linux and Windows, no wgpu test skipped.
+- [x] Release run 51179307217 (tag v0.12.0-rc1): pre-release "Bitfrost 0.12.0-rc1", notes from
+      the CHANGELOG. Checked anonymously: all five packages download, the binary runs and finds
+      21 of 21 logins, `releases/latest` stays v0.11.0.
+
 ## Kiosk-final – kiosk mode on a real X server – done (v0.11.0)
 
 ### 1. Labels avoid the HUD of their own frame
