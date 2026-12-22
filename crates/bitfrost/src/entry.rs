@@ -328,6 +328,8 @@ impl Common {
                 .fixed(),
             kiosk_cfg: cfg.kiosk.clone(),
             kiosk_set: cfg.kiosk_set,
+            detectors_off: cfg.detectors_off(),
+            detectors_set: cfg.detectors_set,
             local_clock: Some(locale::local_minutes),
             ..ViewOptions::default()
         })
@@ -560,7 +562,7 @@ struct SnapshotArgs {
     /// Display scale factor to render for (1.0 = 100 %, 2.0 = 200 %)
     #[arg(long, default_value_t = 1.0, value_parser = parse_scale_factor)]
     scale_factor: f32,
-    /// Show the launcher menu on this page: main, demo, live, replay, settings, kiosk, devices, about
+    /// Show the launcher menu on this page: main, demo, live, replay, settings, kiosk, detectors, devices, about
     #[arg(long, value_name = "PAGE", value_parser = parse_menu_page)]
     menu: Option<bitfrost_view::menu::Page>,
     /// Kiosk quiet hours: render as if the local time were HH:MM (snapshots never read the clock)
@@ -600,9 +602,10 @@ fn parse_menu_page(s: &str) -> Result<bitfrost_view::menu::Page, String> {
         "devices" => Page::Devices,
         "about" => Page::About,
         "kiosk" => Page::Kiosk,
+        "detectors" => Page::Detectors,
         _ => {
             return Err(format!(
-                "unknown menu page '{s}' (main, demo, live, replay, settings, kiosk, devices, about)"
+                "unknown menu page '{s}' (main, demo, live, replay, settings, kiosk, detectors, devices, about)"
             ));
         }
     })
@@ -678,6 +681,7 @@ fn window_setup(
     net: &NetArgs,
 ) -> Result<Box<dyn bitfrost_view::menu::Launcher>> {
     let cfg = config::load(common.audio.config.as_deref())?;
+    let watch = live_switches(&cfg);
     opts.start_mode = cfg.start;
     opts.profile = common.profile.or(cfg.profile).unwrap_or_default();
     opts.state_dir = if cfg.watch.remember_devices {
@@ -686,7 +690,7 @@ fn window_setup(
         None
     };
     Ok(Box::new(launch::AppLauncher {
-        watch: net.apply(cfg.watch),
+        watch: net.apply(watch),
         snaplen,
         promisc,
         demo: DemoOptions {
@@ -697,6 +701,17 @@ fn window_setup(
             scan: false,
         },
     }))
+}
+
+/// The Watcher's settings for a source shown in the window: which detectors
+/// are off goes to the process-wide switches, so Settings → Detectors can
+/// turn any of them on and off while the source runs.
+fn live_switches(cfg: &config::Config) -> bitfrost_core::watch::WatchConfig {
+    bitfrost_core::watch::switches::set_off(&cfg.detectors_off());
+    let mut w = cfg.watch.clone();
+    w.disabled.clear();
+    w.ret.enabled = true;
+    w
 }
 
 /// What `bitfrost` without a command starts with.
@@ -746,7 +761,7 @@ fn run_default(kiosk: bool) -> Result<()> {
         }
         StartPlan::Demo => launcher.launch(&demo)?,
         StartPlan::Live => {
-            let watch = config::load(None)?.watch;
+            let watch = live_switches(&config::load(None)?);
             opts.names_saved = watch.remember_devices;
             match cmd::start_capture(&[], 512, false, watch) {
                 Ok(f) => f,
@@ -760,9 +775,10 @@ fn run_default(kiosk: bool) -> Result<()> {
         }
         StartPlan::Kiosk => {
             let cfg = config::load(None)?;
-            apply_kiosk(&mut opts, cfg.kiosk);
+            apply_kiosk(&mut opts, cfg.kiosk.clone());
             opts.names_saved = cfg.watch.remember_devices;
-            match cmd::start_capture(&[], 512, false, cfg.watch) {
+            let watch = live_switches(&cfg);
+            match cmd::start_capture(&[], 512, false, watch) {
                 Ok(f) => f,
                 Err(e) => {
                     // A lobby screen has nobody to answer a menu: the
@@ -799,7 +815,8 @@ fn run(cli: Cli) -> Result<()> {
     };
     match command {
         Cmd::Run(a) => {
-            let watch = a.net.apply(config::load(a.common.audio.config.as_deref())?.watch);
+            let watch = live_switches(&config::load(a.common.audio.config.as_deref())?);
+            let watch = a.net.apply(watch);
             // Names given with N go to the known-devices state file.
             let saved = watch.remember_devices;
             let feed = cmd::start_capture(&a.ifaces, a.snaplen, a.promisc, watch)?;
@@ -819,7 +836,11 @@ fn run(cli: Cli) -> Result<()> {
                 bitfrost_probe::replay::ReplayOptions {
                     speed: cmd::check_speed(a.speed)?,
                     looped: a.looped,
-                    watch: a.net.apply(config::load(a.common.audio.config.as_deref())?.watch),
+                    watch: a
+                        .net
+                        .apply(live_switches(&config::load(
+                            a.common.audio.config.as_deref(),
+                        )?)),
                     ..Default::default()
                 },
             )?;

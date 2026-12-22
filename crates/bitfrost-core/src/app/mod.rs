@@ -50,6 +50,8 @@ pub struct Ctx<'a> {
     pub out: bool,
     /// Payload packets so far in this direction (including this one).
     pub dir_pkts: u32,
+    /// The connection was seen from its start (TCP SYN).
+    pub opened: bool,
     pub remote_ip: [u8; 16],
     pub v6: bool,
 }
@@ -339,7 +341,9 @@ impl Engine {
             _ => {
                 // Unknown so far: server banners (SMTP/POP3/IMAP), and keep
                 // looking while the detector may still find a signature.
+                // (from the start only: a later `+OK` may name the user).
                 if !c.from_client
+                    && c.opened
                     && c.dir_pkts == 1
                     && let Some(b) = ftp::banner(d)
                 {
@@ -599,6 +603,7 @@ impl Engine {
     fn ftp(&mut self, c: &Ctx<'_>, out: &mut Vec<Note>) -> bool {
         if !c.from_client {
             if c.dir_pkts == 1
+                && c.opened
                 && let Some(b) = ftp::banner(c.payload)
             {
                 out.push(Note::Str(StrKind::Banner, VisualClass::Plain, b));

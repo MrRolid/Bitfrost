@@ -72,7 +72,7 @@ pub enum Phase {
     ArpSpoof = 8,
     /// Attack: a guest's travel router answers DHCP with itself as gateway.
     RogueDhcp = 9,
-    /// Reserved (no detector yet, skipped).
+    /// Not staged: the home demo stays calm, the office demo has it.
     DnsTunnel = 10,
     /// Attack: the compromised camera answers LLMNR names it does not own.
     LlmnrPoison = 11,
@@ -147,8 +147,8 @@ impl Phase {
     }
 }
 
-/// The script: phase and its length in seconds. Attack slots whose detector
-/// does not exist yet are skipped (the loop gets shorter).
+/// The script: phase and its length in seconds. The DNS tunnel slot is
+/// skipped (the loop gets shorter).
 /// The port scan comes first: its first probe goes out 20 s after the
 /// start (the phase begins at 16 s, the camera probes 4 s into it), so a
 /// viewer sees an anomaly quickly. Attacks alternate with calm passages.
@@ -186,7 +186,7 @@ impl Timeline {
         let mut slots = Vec::new();
         let mut t = 0;
         for (p, secs) in SCRIPT {
-            if p.detector().is_some_and(|d| !d.enabled()) {
+            if p == Phase::DnsTunnel {
                 continue;
             }
             slots.push((p, t, t + secs * S));
@@ -2705,10 +2705,10 @@ mod tests {
         let enabled: Vec<Phase> = SCRIPT
             .iter()
             .map(|s| s.0)
-            .filter(|p| p.detector().is_none_or(|d| d.enabled()))
+            .filter(|p| *p != Phase::DnsTunnel)
             .collect();
         assert_eq!(order, enabled);
-        // The hook of a detector that does not exist is not in the loop.
+        // The home demo stays calm: the tunnel is staged in the office.
         assert!(!order.contains(&Phase::DnsTunnel));
         for p in [Phase::ArpSpoof, Phase::RogueDhcp, Phase::LlmnrPoison] {
             assert!(order.contains(&p), "{p:?}");

@@ -56,6 +56,14 @@
 //! - **ForeignDns** (info): a local device sends DNS queries to a resolver
 //!   that is neither configured nor learned (DHCP option 6, RDNSS, or used
 //!   during learning). One incident per device, never marks packets.
+//! - **CleartextLogin** (warn): a client sends a password in plain text
+//!   (HTTP Basic, FTP, POP3, IMAP, SMTP, Telnet; see [`login`]). One
+//!   incident per client, server and protocol, reported once; every
+//!   further login only counts up. The password and the user name are
+//!   never kept, not even their length.
+//! - **DnsTunnel** (warn): at least three of four signs of data smuggled in
+//!   plain DNS for one client and registered domain within two minutes
+//!   (see [`tunnel`]).
 //!
 //! # Incidents and notes
 //!
@@ -104,6 +112,7 @@ const SERVERS: usize = 8;
 const RESOLVERS: usize = 16;
 const DNS_DEVICES: usize = 64;
 const ARP_ASKS: usize = 32;
+const LOGINS: usize = 512;
 /// An ARP reply within this time of a matching request is solicited.
 const ARP_ASK_NS: u64 = 2 * S;
 
@@ -118,6 +127,7 @@ const NAME_HOLD_NS: u64 = 60 * S;
 const NAME_WINDOW_NS: u64 = 60 * S;
 const FLOOD_HOLD_NS: u64 = 10 * S;
 const DNS_HOLD_NS: u64 = 600 * S;
+const TUNNEL_HOLD_NS: u64 = 60 * S;
 
 /// How serious an incident is; drives the presentation (SPEC 2.7):
 /// info = the anomaly box only, notice (orange) = plus the event log and a
@@ -186,12 +196,14 @@ pub enum Detector {
     /// A known device is back after a long absence (`[watch.return]`, off
     /// by default: it tracks when people come and go).
     Return,
-    /// Reserved (the demo timeline keeps a slot); not implemented.
+    /// Data smuggled in plain DNS ([`tunnel`]).
     DnsTunnel,
+    /// A login sent in plain text ([`login`]).
+    CleartextLogin,
 }
 
 impl Detector {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 13;
     pub const ALL: [Detector; Detector::COUNT] = [
         Detector::PortScan,
         Detector::NewDevice,
@@ -205,12 +217,8 @@ impl Detector {
         Detector::ForeignDns,
         Detector::Return,
         Detector::DnsTunnel,
+        Detector::CleartextLogin,
     ];
-
-    /// Implemented and active.
-    pub fn enabled(self) -> bool {
-        self != Detector::DnsTunnel
-    }
 
     pub fn index(self) -> usize {
         self as usize
@@ -232,6 +240,19 @@ impl Detector {
             Detector::ForeignDns => "foreign-dns",
             Detector::Return => "return",
             Detector::DnsTunnel => "dns-tunnel",
+            Detector::CleartextLogin => "cleartext-login",
+        }
+    }
+
+    /// The rule shown for the detector as a whole (Settings).
+    pub fn rule(self) -> &'static str {
+        match self {
+            Detector::ArpSpoof => "arp-gateway",
+            Detector::RogueDhcp => "dhcp-rogue-server",
+            Detector::RogueRa => "ra-rogue-router",
+            Detector::LlmnrPoison => "name-not-own",
+            Detector::Return => "device-returned",
+            d => d.key(),
         }
     }
 
@@ -254,7 +275,8 @@ impl Detector {
             Detector::RstStorm => "RST storm",
             Detector::ForeignDns => "foreign DNS resolver",
             Detector::Return => "device returned",
-            Detector::DnsTunnel => "DNS tunneling",
+            Detector::DnsTunnel => "possible DNS tunnel",
+            Detector::CleartextLogin => "unencrypted login",
         }
     }
 
@@ -263,6 +285,8 @@ impl Detector {
         match self {
             Detector::NewDevice => "new-unknown-mac",
             Detector::Return => "back-after",
+            Detector::DnsTunnel => "looks-like-dns-tunnel",
+            Detector::CleartextLogin => "password-unencrypted",
             d => d.key(),
         }
     }
@@ -289,6 +313,8 @@ pub const RULES: &[&str] = &[
     "rst-storm",
     "foreign-dns",
     "device-returned",
+    "dns-tunnel",
+    "cleartext-login",
 ];
 
 /// Every evidence field id (`watch-field-<id>`).
@@ -338,6 +364,12 @@ pub const FIELD_IDS: &[&str] = &[
     "ports",
     "window-s",
     "away",
+    "client",
+    "domain",
+    "unique-names",
+    "bytes",
+    "encoded-names",
+    "data-questions",
 ];
 
 /// Every word a summary or a value uses (`w-<id>`).
@@ -363,6 +395,8 @@ pub const WORDS: &[&str] = &[
     "back-after",
     "randomized-mac",
     "possibly",
+    "looks-like-dns-tunnel",
+    "password-unencrypted",
 ];
 
 /// Detector settings (`[watch]` in the config).
@@ -400,6 +434,12 @@ pub struct WatchConfig {
     pub flood_factor: f32,
     /// Distinct names one LLMNR / NBNS responder may answer in a minute.
     pub llmnr_names: usize,
+    /// DnsTunnel: unique names under one domain in the window ...
+    pub tunnel_names: u32,
+    /// ... bytes carried in the window ...
+    pub tunnel_bytes: u64,
+    /// ... and the domains never looked at (lower case, no dots around).
+    pub tunnel_ignore: Vec<String>,
     /// `[watch.return]`: a known device back after a long absence.
     pub ret: ReturnConfig,
     /// `[capture]` (rc7): capture mode, gateway overrides and the local
@@ -460,6 +500,9 @@ impl Default for WatchConfig {
             rst_storm_rate: 200,
             flood_factor: 10.0,
             llmnr_names: 3,
+            tunnel_names: tunnel::NAMES,
+            tunnel_bytes: tunnel::BYTES,
+            tunnel_ignore: tunnel::IGNORE.iter().map(|s| s.to_string()).collect(),
             ret: ReturnConfig::default(),
             capture: crate::netmodel::NetConfig::default(),
         }
@@ -540,6 +583,13 @@ impl Name {
         self.len == 0
     }
 
+    fn push(&mut self, c: u8) {
+        if (self.len as usize) < self.b.len() {
+            self.b[self.len as usize] = if c.is_ascii_graphic() { c } else { b'?' };
+            self.len += 1;
+        }
+    }
+
     /// Canonical identity: the first label, lowercase (`NAS`, `nas.local`
     /// and `nas.home.arpa` are one name).
     fn hash(&self) -> u32 {
@@ -570,6 +620,7 @@ pub enum Val {
     Word(&'static str),
     /// A duration in seconds ("2 h 14 min").
     Secs(u64),
+    Percent(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -674,6 +725,7 @@ fn val_markup(v: &Val) -> String {
         Val::Text(t) => (*t).to_string(),
         Val::Word(w) => mk::word(w),
         Val::Secs(n) => duration_text(*n),
+        Val::Percent(n) => format!("{n} %"),
     }
 }
 
@@ -849,7 +901,8 @@ impl NoteView<'_> {
 
     /// The device that caused the incident: the scanner, the new device,
     /// the ARP poisoner, the rogue DHCP server or router, the poisoning
-    /// responder, the device asking a foreign resolver. None for the
+    /// responder, the device asking a foreign resolver, the client of a
+    /// DNS tunnel or of a login in plain text. None for the
     /// floods (many or spoofed sources: their marked packets' senders are
     /// all there is).
     pub fn culprit(&self) -> Option<Culprit> {
@@ -861,12 +914,10 @@ impl NoteView<'_> {
             Detector::RogueRa => ("router", "router-mac"),
             Detector::LlmnrPoison => ("responder", "responder-mac"),
             Detector::ForeignDns => ("device", "device-mac"),
+            Detector::DnsTunnel => ("client", "client-mac"),
+            Detector::CleartextLogin => ("client", ""),
             // A returning device caused nothing: no scene blames it.
-            Detector::MacFlood
-            | Detector::SynFlood
-            | Detector::RstStorm
-            | Detector::DnsTunnel
-            | Detector::Return => {
+            Detector::MacFlood | Detector::SynFlood | Detector::RstStorm | Detector::Return => {
                 return None;
             }
         };
@@ -1110,6 +1161,13 @@ pub struct Watch {
     // DNS
     resolvers: [Option<([u8; 16], bool)>; RESOLVERS],
     dns_devices: Box<[DnsDevice]>,
+    tunnels: tunnel::Tunnels,
+    // logins in plain text
+    logins: login::Logins,
+    /// The current packet, already read by [`Watch::inspect_login`].
+    login_seen: Option<login::Seen>,
+    /// Logins reported so far (key, last time): each only once.
+    login_known: Box<[(u64, u64)]>,
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -1187,7 +1245,7 @@ impl Watch {
         }
         let mut on = [true; Detector::COUNT];
         for d in Detector::ALL {
-            on[d.index()] = d.enabled() && !cfg.disabled.contains(&d);
+            on[d.index()] = !cfg.disabled.contains(&d);
         }
         on[Detector::Return.index()] &= cfg.ret.enabled;
         let mut w = Watch {
@@ -1227,6 +1285,10 @@ impl Watch {
             pending: vec![0u64; PENDING].into_boxed_slice(),
             resolvers: [None; RESOLVERS],
             dns_devices: vec![DnsDevice::default(); DNS_DEVICES].into_boxed_slice(),
+            tunnels: tunnel::Tunnels::default(),
+            logins: login::Logins::default(),
+            login_seen: None,
+            login_known: vec![(0, 0); LOGINS].into_boxed_slice(),
             cfg,
         };
         let listed: Vec<[u8; 6]> = w
@@ -1261,7 +1323,7 @@ impl Watch {
     }
 
     fn on(&self, d: Detector) -> bool {
-        self.on[d.index()]
+        self.on[d.index()] && !switches::is_off(d)
     }
 
     fn learning(&self, ts: u64) -> bool {
@@ -1328,10 +1390,30 @@ impl Watch {
         out
     }
 
+    /// Reads the packet for a login in plain text, before anything else
+    /// may show its bytes; [`Watch::check`] of the same packet uses the
+    /// result (and does this itself when it was not done).
+    #[inline]
+    pub fn inspect_login(&mut self, p: &Packet<'_>, ts: u64) -> login::Seen {
+        let s = self.logins.inspect(p, ts);
+        self.login_seen = Some(s);
+        s
+    }
+
     /// Look at one parsed packet.
     pub fn check(&mut self, p: &Packet<'_>, ts: u64) -> Verdict {
         self.first_ns.get_or_insert(ts);
         let mut v = Verdict::default();
+        let seen = match self.login_seen.take() {
+            Some(s) => s,
+            None => self.logins.inspect(p, ts),
+        };
+        if let Some(proto) = seen.login
+            && self.on(Detector::CleartextLogin)
+        {
+            self.cleartext_login(p, ts, proto);
+            v.mark = true;
+        }
         if p.has_eth {
             self.devices(p, ts, &mut v);
         }
@@ -1372,6 +1454,9 @@ impl Watch {
                 if p.dport == 53 && self.on(Detector::ForeignDns) {
                     self.foreign_dns(p, ts, v6);
                 }
+                if (p.dport == 53 || p.sport == 53) && p.payload.len() > 2 {
+                    self.dns_tunnel(p, &p.payload[2..], ts, v);
+                }
             }
             L4::Udp => {
                 match (p.sport, p.dport) {
@@ -1389,6 +1474,9 @@ impl Watch {
                 }
                 if p.dport == 53 && !p.ip_mcast && self.on(Detector::ForeignDns) {
                     self.foreign_dns(p, ts, v6);
+                }
+                if (p.dport == 53 || p.sport == 53) && !p.ip_mcast {
+                    self.dns_tunnel(p, p.payload, ts, v);
                 }
             }
             L4::Icmpv6 if p.icmp_type == 134 && p.icmp_code == 0 => self.router_adv(p, ts, v),
@@ -2846,6 +2934,120 @@ impl Watch {
         );
     }
 
+    /// One DNS message on port 53 (TCP: after the length prefix).
+    fn dns_tunnel(&mut self, p: &Packet<'_>, d: &[u8], ts: u64, v: &mut Verdict) {
+        const DET: Detector = Detector::DnsTunnel;
+        if !self.on(DET) {
+            return;
+        }
+        let Some(q) = tunnel::question(d, &self.cfg.tunnel_ignore) else {
+            return;
+        };
+        let v6 = p.is_v6();
+        if d[2] & 0x80 != 0 {
+            if p.sport == 53 {
+                self.tunnels.answered(&p.dst_ip, v6, &q, d, ts);
+            }
+            return;
+        }
+        if p.dport != 53 {
+            return;
+        }
+        let (client, server) = (p.src_ip, p.dst_ip);
+        let i = self.tunnels.asked(&client, &server, v6, &q, ts);
+        let m = self
+            .tunnels
+            .measure(i, ts, self.cfg.tunnel_names, self.cfg.tunnel_bytes);
+        let key = key_of(9, &client, &fnv(q.domain.as_str().as_bytes()).to_be_bytes());
+        let running = self.tunnels.alarm(i, ts);
+        if !running && (m.signals < tunnel::SIGNALS_NEEDED || self.tunnels.forwards(i, ts)) {
+            return;
+        }
+        // While it goes on, each question belongs to it; the hold ends when
+        // the pattern has been gone for a while.
+        if m.signals >= tunnel::SIGNALS_NEEDED {
+            self.tunnels.set_alarm(i, ts.saturating_add(TUNNEL_HOLD_NS));
+        }
+        v.mark = true;
+        let measured = [
+            f("unique-names", Val::Num(m.names as u64)),
+            f("bytes", Val::Num(m.bytes)),
+            f("window-s", Val::Num(m.seconds)),
+            f("encoded-names", Val::Percent(m.encoded_pct)),
+            f("data-questions", Val::Percent(m.data_pct)),
+        ];
+        if running {
+            self.bump(DET, key, ts);
+            for x in measured {
+                self.set_field(DET, key, x);
+            }
+            return;
+        }
+        let mut fields = vec![fip("client", &client, v6)];
+        if self.src_on_link && p.has_eth {
+            fields.push(f("client-mac", Val::Mac(p.src_mac)));
+        }
+        fields.push(f("domain", Val::Name(q.domain)));
+        fields.extend(measured);
+        let summary = format!(
+            "{} {} → {}",
+            mk::word(DET.word()),
+            mk::ip(&ip_text(&client, v6)),
+            mk::name(q.domain.as_str())
+        );
+        self.start(DET, key, ts, Severity::Warn, "dns-tunnel", summary, &fields);
+    }
+
+    // ------------------------------------------------------------ logins
+
+    /// A login in plain text: one alert per client, server and protocol,
+    /// then only its counter goes up.
+    fn cleartext_login(&mut self, p: &Packet<'_>, ts: u64, proto: login::Proto) {
+        const DET: Detector = Detector::CleartextLogin;
+        let v6 = p.is_v6();
+        let mut b = [0u8; 18];
+        b[..16].copy_from_slice(&p.dst_ip);
+        b[16] = proto as u8;
+        b[17] = v6 as u8;
+        let key = key_of(10, &p.src_ip, &b);
+        let k = match self.login_known.iter().position(|x| x.0 == key) {
+            Some(k) => {
+                self.login_known[k].1 = ts;
+                if let Some(i) = self.find(DET, key) {
+                    self.incidents[i].occurrences += 1;
+                }
+                self.bump(DET, key, ts);
+                return;
+            }
+            None => (0..LOGINS)
+                .min_by_key(|&k| self.login_known[k].1)
+                .unwrap_or(0),
+        };
+        self.login_known[k] = (key, ts.max(1));
+        let (client, server) = (ip_text(&p.src_ip, v6), ip_text(&p.dst_ip, v6));
+        let summary = format!(
+            "{} · {} · {} → {}",
+            mk::word(DET.word()),
+            proto.name(),
+            mk::ip(&client),
+            mk::ip(&server)
+        );
+        self.start(
+            DET,
+            key,
+            ts,
+            Severity::Warn,
+            "cleartext-login",
+            summary,
+            &[
+                f("protocol", Val::Text(proto.name())),
+                fip("client", &p.src_ip, v6),
+                fip("server", &p.dst_ip, v6),
+                f("port", Val::Num(p.dport as u64)),
+            ],
+        );
+    }
+
     // ------------------------------------------------------------ port scan
 
     /// True when the packet is a probe of a running scan.
@@ -2999,6 +3201,9 @@ fn dns_name(d: &[u8], mut o: usize, out: &mut Name, nb: bool) -> Option<usize> {
 }
 
 pub mod known;
+pub mod login;
+pub mod switches;
+pub mod tunnel;
 
 #[cfg(test)]
 mod tests;

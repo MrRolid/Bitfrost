@@ -140,6 +140,10 @@ pub struct ViewOptions {
     /// The kiosk settings were saved from the menu (only then Settings
     /// writes them, so a hand-written `[kiosk]` is not frozen).
     pub kiosk_set: bool,
+    /// Detectors switched off when the window opens, and whether that was
+    /// set in the menu (only then Settings writes it).
+    pub detectors_off: Vec<bitfrost_core::watch::Detector>,
+    pub detectors_set: bool,
     /// Local time for quiet hours: minutes after local midnight (None:
     /// unknown, never quiet). Set by the program; tests use a fake clock.
     pub local_clock: Option<fn() -> Option<u16>>,
@@ -183,6 +187,8 @@ impl Default for ViewOptions {
             kiosk: None,
             kiosk_cfg: kiosk::KioskConfig::default(),
             kiosk_set: false,
+            detectors_off: Vec::new(),
+            detectors_set: false,
             local_clock: None,
             burn_step_s: burnin::STEP_S,
             burn_in: false,
@@ -726,6 +732,8 @@ impl Viewer {
             profile: self.opts.profile,
             kiosk: self.kiosk_config(),
             kiosk_set: self.opts.kiosk_set,
+            detectors_off: self.opts.detectors_off.clone(),
+            detectors_set: self.opts.detectors_set,
         }
     }
 
@@ -882,6 +890,18 @@ impl Viewer {
                     d.set_config(cfg);
                 }
             }
+            SetKey::Detector(d) => {
+                let off = &mut self.opts.detectors_off;
+                match off.iter().position(|&x| x == d) {
+                    Some(i) => {
+                        off.remove(i);
+                    }
+                    None => off.push(d),
+                }
+                // The running source takes it with its next packet.
+                bitfrost_core::watch::switches::set_off(off);
+                self.opts.detectors_set = true;
+            }
             SetKey::Start => {
                 let all = menu::StartMode::ALL;
                 let i = all
@@ -942,6 +962,7 @@ impl Viewer {
             let kind = self.panels[i].scene.kind();
             self.panels[i].wf_bg = Some(Box::default());
             self.panels[i].dns_hist.clear();
+            self.panels[i].tunnels.clear();
             self.panels[i].set_scene(&self.ctx, kind);
         }
         self.enc_dns.clear();
@@ -1480,6 +1501,7 @@ impl Viewer {
             self.enc_dns.clear();
             for p in &mut self.panels {
                 p.dns_hist.clear();
+                p.tunnels.clear();
             }
             let cfg = self.layout_cfg.clone();
             for (i, pane) in cfg.panes.iter().enumerate() {
@@ -1725,6 +1747,11 @@ impl Viewer {
                         if s.kind == StrKind::Anomaly && p.source.accepts(s.source_id) {
                             f.on_note(&s.text);
                         }
+                    }
+                }
+                for s in &self.hud_strings {
+                    if s.kind == StrKind::Anomaly && p.source.accepts(s.source_id) {
+                        p.tunnel_note(&s.text, pnow);
                     }
                 }
                 if let SceneImpl::Topology(t) = &mut p.scene {
@@ -2392,6 +2419,24 @@ impl Viewer {
             }
         }
         n
+    }
+
+    /// Record every text drawn from now on (tests).
+    pub fn record_text(&mut self) {
+        self.batch.record = Some(Vec::new());
+        for p in &mut self.panels {
+            p.text.record = Some(Vec::new());
+        }
+    }
+
+    /// The texts drawn since the last call.
+    pub fn take_text(&mut self) -> Vec<String> {
+        let panels = self.panels.iter_mut().map(|p| &mut p.text.record);
+        std::iter::once(&mut self.batch.record)
+            .chain(panels)
+            .flatten()
+            .flat_map(std::mem::take)
+            .collect()
     }
 
     /// Scene labels of the last frame (window px) and every place where one

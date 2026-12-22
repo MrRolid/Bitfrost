@@ -4,6 +4,37 @@ Bitfrost is a beta until 1.0. 0.10.0 is the first public release; the
 earlier versions were private pre-releases. Versions before 0.6.0 were named
 after milestones only.
 
+## v0.12.0-rc1 – 2026-12-22 – unencrypted logins and DNS tunnels
+
+### Added
+- **Unencrypted login**: a warning when a password is sent without encryption
+  (HTTP Basic, FTP, POP3, IMAP, SMTP, Telnet). One line per client, server
+  and protocol, then a counter. After STARTTLS there is no alert. Bitfrost
+  notes only that a password was sent: never the password or the user name,
+  not even a hash or the length.
+- **Suspected DNS tunnel**: a warning when one client's plain DNS questions
+  under one domain look like smuggled data. At least three of four signals
+  must agree (different names, encoded-looking names, TXT / NULL / CNAME
+  share, bytes carried). DNS over HTTPS and DNS over TLS are not covered.
+  New `[watch]` keys: `dns_tunnel_names`, `dns_tunnel_bytes`,
+  `dns_tunnel_ignore`.
+- **Settings → Detectors**: every detector on or off, effective at once.
+- Yggdrasil shows a suspected tunnel as a red branch with the domain and the
+  client; in kiosk mode it is the scene for it. Unencrypted logins go to the
+  topology map.
+- The office demo stages one of each as real packets; the home demo is
+  unchanged.
+
+### Changed
+- Live capture keeps 4096 bytes (instead of 512) also of HTTP requests with
+  the methods PROPFIND, PROPPATCH, DELETE, OPTIONS, PATCH and REPORT, whose
+  `Authorization` header may come late.
+- URLs in the ticker never show `user:password@`.
+
+### Fixed
+- Payload bytes of a plain login (rain glyphs, the trigram cube) were shown
+  like any other text; such packets now carry no payload sample.
+
 ## v0.11.0 – 2026-12-21 – kiosk mode
 
 A normal release (0.11.0-rc1 and rc2 plus three fixes). New for users:

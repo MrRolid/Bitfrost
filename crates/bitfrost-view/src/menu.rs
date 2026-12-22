@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bitfrost_core::watch::Detector;
 use bitfrost_core::watch::known::KnownDevices;
 use bitfrost_probe::Feed;
 use bitfrost_probe::synth::DemoProfile;
@@ -211,6 +212,10 @@ pub struct UiSettings {
     /// The kiosk settings were changed in the menu (only then saved, so a
     /// hand-written `[kiosk]` in the config is not frozen).
     pub kiosk_set: bool,
+    /// Detectors switched off (the Detectors page).
+    pub detectors_off: Vec<Detector>,
+    /// Changed in the menu (only then saved, like `kiosk_set`).
+    pub detectors_set: bool,
 }
 
 /// A network interface for the live picker.
@@ -246,6 +251,8 @@ pub enum Page {
     About,
     /// Settings → Kiosk mode.
     Kiosk,
+    /// Settings → Detectors.
+    Detectors,
 }
 
 /// A Settings row.
@@ -267,6 +274,8 @@ pub enum SetKey {
     KioskQuietFrom,
     KioskQuietUntil,
     KioskBrightness,
+    /// Detectors page: one detector on or off.
+    Detector(Detector),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -506,7 +515,7 @@ pub struct Menu {
     pub open: bool,
     page: Page,
     /// Selected row per page (Device pages share one).
-    sel: [usize; 9],
+    sel: [usize; 10],
     /// First visible row of long lists (devices, interfaces).
     scroll: usize,
     edit: Option<(Edit, String)>,
@@ -540,6 +549,7 @@ fn page_slot(p: Page) -> usize {
         Page::Device(_) => 6,
         Page::About => 7,
         Page::Kiosk => 8,
+        Page::Detectors => 9,
     }
 }
 
@@ -565,7 +575,7 @@ impl Menu {
         Menu {
             open: false,
             page: Page::Main,
-            sel: [0; 9],
+            sel: [0; 10],
             scroll: 0,
             edit: None,
             replay_path: String::new(),
@@ -633,7 +643,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::Device(_) => Some(Page::Devices),
-            Page::Kiosk => Some(Page::Settings),
+            Page::Kiosk | Page::Detectors => Some(Page::Settings),
             _ => Some(Page::Main),
         }
     }
@@ -785,9 +795,27 @@ impl Menu {
                         .hint(ui.t("menu-set-start-hint")),
                 );
                 v.push(
+                    Row::new(ui.t("menu-detectors"), Act::Go(Page::Detectors))
+                        .hint(ui.t("menu-detectors-hint")),
+                );
+                v.push(
                     Row::new(ui.t("menu-kiosk"), Act::Go(Page::Kiosk))
                         .hint(ui.t("menu-kiosk-hint")),
                 );
+                v.push(Row::new(ui.t("menu-back"), Act::Back));
+            }
+            Page::Detectors => {
+                for d in Detector::ALL {
+                    let on = !s.detectors_off.contains(&d);
+                    v.push(
+                        Row::new(
+                            ui.t(&format!("watch-det-{}", d.key())),
+                            Act::Set(SetKey::Detector(d)),
+                        )
+                        .value(ui.t(if on { "state-on" } else { "state-off" }))
+                        .hint(ui.t(&format!("watch-rule-{}", d.rule()))),
+                    );
+                }
                 v.push(Row::new(ui.t("menu-back"), Act::Back));
             }
             Page::Kiosk => {
@@ -1349,6 +1377,7 @@ impl Menu {
                 Page::Device(_) => ui.t("menu-device-title"),
                 Page::About => ui.t("menu-about"),
                 Page::Kiosk => ui.t("menu-kiosk"),
+                Page::Detectors => ui.t("menu-detectors"),
                 Page::Main => String::new(),
             };
             out.text(atlas, x0, y, fs * 1.1, accent, &title);
@@ -1624,6 +1653,8 @@ mod tests {
             profile: DemoProfile::Home,
             kiosk: crate::kiosk::KioskConfig::default(),
             kiosk_set: false,
+            detectors_off: Vec::new(),
+            detectors_set: false,
         }
     }
 

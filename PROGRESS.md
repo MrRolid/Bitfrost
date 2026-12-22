@@ -5,7 +5,8 @@
 > Author and committer: Martin Vorel <martin@vorel.eu>. No Co-Authored-By or any other
 > co-author or tool attribution.
 
-Current milestone: **v0.11.0 – kiosk mode** (2026-12-21), a normal release marked latest.
+Current milestone: **v0.12.0-rc1 – unencrypted logins and DNS tunnels** (2026-12-22), a
+pre-release. The latest normal release is v0.11.0 – kiosk mode (2026-12-21).
 v0.10.0 (2026-12-06) is the first public release; the private development history (all rc
 tags before it) is archived in a separate private repository.
 
@@ -1733,6 +1734,97 @@ traffic and has no address or only a quiet management address. "This host" must 
 - The Watcher uses only the explicit `--local-net` nets, not the ARP/DHCP-learned ones.
 - `bitfrost watch` prints no mode line (the HUD and diag do).
 
+## Watcher2-1 – unencrypted logins and DNS tunnels – done (v0.12.0-rc1)
+
+### 1. CleartextLogin (`watch/login.rs`)
+
+- [x] Streaming recogniser written from the RFCs: HTTP Basic (any TCP port, heads split over
+      segments, `user:pass@` targets), FTP (21), POP3 (110), IMAP (143), SMTP (25, 587),
+      Telnet prompt (23). TLS records from the client close the flow as encrypted, so a
+      successful STARTTLS never alerts and a refused one does. Anonymous FTP, challenge-response
+      logins and a host talking to itself do not alert.
+- [x] **Privacy.** Keywords are matched in place with a bit mask of candidates; no byte, name or
+      length is ever buffered. Evidence: protocol, client, server, port. A packet with a login
+      has no `Event.sample`, no `PayloadSample`, a fixed class and entropy, and its strings are
+      not parsed. Found on the way: until now the first payload bytes of such packets went to
+      the rain glyphs and the trigram cube, and a URL with `user:pass@` to the ticker.
+- [x] "Not even its length" was decided strictly: `Event.len` of such a packet is a constant
+      64 (rounding up to 64 was tried first; the test with two password lengths showed the step
+      at a boundary). The byte counters are off by that much for these packets (SPEC 2.7). A
+      password typed over Telnet is still one packet per key, shown as packets.
+- [x] Marker tests: every login fixture with a unique user name and password; no 5-byte piece,
+      plain or in any Base64 form, in events, strings, evidence, flow records, payload samples,
+      DNS samples, the log at trace level and the devices file
+      (`bitfrost-probe/tests/login_marker.rs`), in `bitfrost watch` text, `--json`, its log and
+      written files (`bitfrost/tests/watch_fixtures.rs`), nor in any text the window draws in
+      all eight scenes at privacy lab (`bitfrost-view/tests/login_marker.rs`).
+- [x] One incident per client, server and protocol; a table of 512 keys keeps repeats as a
+      counter even when the incident itself was evicted.
+- [x] Snaplen: command lines of the login ports fit in 512 B, so no port is extended. HTTP heads
+      of PROPFIND / PROPPATCH, DELETE, OPTIONS, PATCH and REPORT are now captured long (a WebDAV
+      fixture had its `Authorization` after 512 B). At most five more BPF comparisons per
+      packet; the bytes kept of the synthetic office capture are identical (31.5 MB, 71 516
+      packets). `bench`, callgrind, two more passes over 10 160 packets: 268.7 M
+      instructions in 0.11.0, 269.1 M now (+0.1 %). Wall clock, 9 interleaved runs of 5 passes on
+      a machine with load ~97: median 0.36 Mpps (0.20–0.72) before, 0.61 Mpps (0.39–1.09) after –
+      noise, no slowdown visible.
+
+### 2. DnsTunnel (`watch/tunnel.rs`)
+
+- [x] Per client and registered domain, sliding window 6 × 20 s, 512 slots: ≥ 40 names, ≥ 50 %
+      encoded-looking names, ≥ 30 % TXT / NULL / CNAME questions, ≥ 16 KiB carried. At least
+      three of the four must hold; a test shows that no single one alerts. Config:
+      `dns_tunnel_names`, `dns_tunnel_bytes`, `dns_tunnel_ignore` (seven documented entries).
+- [x] Look-alike fixtures, all quiet: CDN, cloud, DNSBL / mail reputation, antivirus, reverse DNS,
+      mDNS, DNS-SD, SPF / DKIM / DMARC, tracking subdomains, mixed-case (0x20) names.
+- [x] DoH and DoT are not covered: said in the legend, the rule text, README, SPEC and man page.
+
+### 3. Display
+
+- [x] Yggdrasil marks the tunnel's branch red for 60 s after its last note and labels the domain
+      with the client; the names under it (encoded data) get no labels. A tree opened later by
+      the kiosk shows it too. Legend entry. The client is the anomaly source in every other
+      scene (`anomaly_source.rs`). Kiosk: DnsTunnel → Yggdrasil, CleartextLogin → topology.
+- [x] Settings → Detectors: every detector on / off, at once for the running source
+      (`watch::switches`), saved as `[watch] disable` in `settings.toml` once changed there.
+
+### 4. Office demo
+
+- [x] A workstation logs in to an old file server over FTP at 75 s (then every ~100 s: only the
+      counter rises); the compromised workstation tunnels under `example.net` from 62 s for
+      75 s, found at 72 s, again every 240 s. Real frames through a real `Classifier` inside the
+      generator (flow records, DNS messages, detectors), with their own random generator, so the
+      rest of the demo is packet for packet as before. The home demo stays calm (10 min, none).
+- [x] **Pinned kiosk sequence changed** (office, 600 s): at 129 s and 369 s Yggdrasil shows the
+      DNS tunnel where the planetarium showed another port scan; from there the scans and the
+      topology map swap turns. The login at 75 s finds the topology map on screen and only
+      relabels it. The tunnel lasts 75 s so that its branch is still red when its turn comes.
+      Home: unchanged.
+- [x] **Pinned camera sequence unchanged** (office, 300 s): both alerts come while the LLMNR
+      responder is held (69–89 s), and the newer new-device alert (83 s) is next. Checked, not
+      changed; the comment in the test says why.
+
+### 5. Fixtures and false positives
+
+- [x] New captures `cleartext-logins.pcap`, `dns-tunnel.pcap`, `dns-lookalikes.pcap`, generated,
+      documentation addresses and reserved example names only. `bitfrost watch --json`: 21 of 21 logins,
+      5 of 5 tunnels, 0 on the look-alikes.
+- [x] Existing captures: **0 false positives**. `office.pcap`, `two-ifaces.pcapng` and
+      `cooked-sll2.pcap` each give one CleartextLogin, a true one: their generated FTP session
+      sends `USER` and `PASS`. No DnsTunnel on any. (`two-ifaces.pcapng` also gives an mDNS
+      name warning of the older detector, the same as in v0.11.0.)
+
+### 6. Real window
+
+- [x] Release binary under Xvfb (openbox, lavapipe), office demo: both alerts in the anomaly box
+      ("password sent unencrypted · FTP · 192.168.1.42 → …" at 1:13, "looks like a DNS tunnel
+      192.168.1.77 → example.net" at 1:10), the login client red on the topology map, the
+      tunnel's branch red on Yggdrasil; a screenshot of each.
+- [x] Kiosk with the release binary at a fixed step (`snapshot --kiosk`, 136 s): planetarium,
+      topology map, Yggdrasil (DnsTunnel). In the live window on the loaded machine (below 10
+      frames per second) the window's clock runs slower than the demo's and the queue's timing
+      shifts (known since v0.11.0).
+
 ## Kiosk-final – kiosk mode on a real X server – done (v0.11.0)
 
 ### 1. Labels avoid the HUD of their own frame
@@ -2265,4 +2357,4 @@ the router's MAC; the MAC-keyed identity merged it into the gateway.
 
 ## Currently working on
 
-Nothing – v0.11.0 released.
+Nothing – v0.12.0-rc1 released as a pre-release.

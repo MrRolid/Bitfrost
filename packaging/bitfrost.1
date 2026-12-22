@@ -58,7 +58,7 @@ flocks, topology map). Traffic is also turned into music.
 .PP
 Nothing is shown that did not happen: every glyph, shape and sound comes from
 an observed packet or disk event. Anomaly detectors (port scans, new devices,
-DNS tunnelling and others) mark suspicious activity with its evidence.
+suspected DNS tunnels, unencrypted logins and others) mark suspicious activity with its evidence.
 .PP
 The
 .B demo
@@ -120,6 +120,8 @@ evidence to standard output, a per-detector summary every 10 minutes and on
 exit.
 .B \-\-json
 prints one JSON object per line instead of text.
+Passwords and user names of unencrypted logins are never printed or kept.
+DNS over HTTPS and DNS over TLS are not covered by the DNS tunnel detector.
 .TP
 .B snapshot
 Offscreen render of N frames to a PNG file (no window); data from the

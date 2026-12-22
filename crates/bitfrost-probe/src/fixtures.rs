@@ -1030,6 +1030,48 @@ pub fn pcap_bytes(frames: &[Frame]) -> Vec<u8> {
     w.finish().expect("vec write")
 }
 
+/// User name and password of the login fixtures.
+pub const LOGIN_USER: &str = "demo-user";
+pub const LOGIN_PASS: &str = "not-a-real-password";
+
+/// Conversations one after another, a pause between them.
+fn chain(cases: impl IntoIterator<Item = Vec<bitfrost_core::watchgen::Timed>>) -> Vec<Frame> {
+    let mut t0 = T0_NS;
+    let mut out = Vec::new();
+    for frames in cases {
+        let end = frames.iter().map(|f| f.0).max().unwrap_or(0);
+        out.extend(frames.into_iter().map(|(t, data)| Frame {
+            ts_ns: t0 + t,
+            linktype: linktype::ETHERNET,
+            iface: 0,
+            data,
+        }));
+        t0 += end + 2_000_000_000;
+    }
+    out
+}
+
+/// Unencrypted logins of every protocol, then encrypted and anonymous
+/// look-alikes (`bitfrost_core::watchgen::logins`).
+pub fn cleartext_logins(user: &str, pass: &str) -> Vec<Frame> {
+    chain(
+        bitfrost_core::watchgen::logins(user, pass)
+            .into_iter()
+            .map(|c| c.frames),
+    )
+}
+
+/// DNS tunnels (`tunnels`), or the look-alikes that must stay quiet with
+/// the default settings.
+pub fn dns_cases(tunnels: bool) -> Vec<Frame> {
+    chain(
+        bitfrost_core::watchgen::dns()
+            .into_iter()
+            .filter(|c| c.want.is_some() == tunnels && c.ignore.is_none())
+            .map(|c| c.frames),
+    )
+}
+
 /// A pcapng with two interfaces: Ethernet (µs) and a raw-IP tunnel (ns),
 /// big endian, with an unknown block in between.
 pub fn pcapng_two_ifaces(seed: u64) -> Vec<u8> {

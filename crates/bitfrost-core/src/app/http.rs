@@ -97,11 +97,23 @@ pub fn parse(d: &[u8]) -> Option<Head> {
 /// "http://host/path" for a request.
 pub fn url(h: &Head) -> String {
     if h.target.starts_with("http://") || h.target.starts_with("https://") {
-        return h.target.clone();
+        return without_userinfo(&h.target);
     }
     match &h.host {
         Some(host) => format!("http://{host}{}", h.target),
         None => h.target.clone(),
+    }
+}
+
+/// `http://user:secret@host/` without the login (RFC 9110, 4.2.4).
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_string(),
     }
 }
 

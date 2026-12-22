@@ -13,7 +13,8 @@
 //! * client -> server TCP segments to 443/853/8443 that do not start a TLS
 //!   record and are shorter than 1200 B (the tail of a split ClientHello;
 //!   full-size segments of large application-data records stay short),
-//! * SMB2 TREE_CONNECT / CREATE, HTTP request and response heads,
+//! * SMB2 TREE_CONNECT / CREATE, HTTP request (also WebDAV and REST
+//!   methods) and response heads,
 //! * NFS calls (medium snaplen),
 //! * UDP name protocols (DNS, mDNS, LLMNR, NBNS, SSDP, DHCP, IKE) and QUIC
 //!   v1/v2 Initial packets.
@@ -37,7 +38,11 @@ const TLS_PORTS: [u16; 3] = [443, 853, 8443];
 const SMB_PORTS: [u16; 2] = [445, 139];
 const NFS_PORT: u16 = 2049;
 const UDP_PORTS: [u16; 11] = [53, 5353, 5355, 137, 1900, 67, 68, 546, 547, 500, 4500];
-const HTTP_HEADS: [&[u8; 4]; 5] = [b"GET ", b"POST", b"HTTP", b"PUT ", b"HEAD"];
+/// Starts of HTTP heads. The methods after HEAD carry credentials too
+/// (WebDAV, REST): their `Authorization` may come after 512 bytes.
+const HTTP_HEADS: [&[u8; 4]; 10] = [
+    b"GET ", b"POST", b"HTTP", b"PUT ", b"HEAD", b"PROP", b"DELE", b"OPTI", b"PATC", b"REPO",
+];
 const QUIC_V2: u32 = 0x6b33_43cf;
 
 /// `struct sock_filter`.
@@ -619,6 +624,21 @@ mod tests {
         check(&tcp(50000, 443, b""), 512); // pure ACK must not be dropped
         check(&tcp(50000, 80, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"), LONG);
         check(&tcp(80, 50000, b"HTTP/1.1 200 OK\r\n\r\n"), LONG);
+        for m in [
+            "PROPFIND",
+            "PROPPATCH",
+            "DELETE",
+            "OPTIONS",
+            "PATCH",
+            "REPORT",
+        ] {
+            check(
+                &tcp(50000, 80, format!("{m} / HTTP/1.1\r\n").as_bytes()),
+                LONG,
+            );
+        }
+        // Login commands of the text protocols are short: no longer snaplen.
+        check(&tcp(50000, 21, b"PASS not-a-real-password\r\n"), 512);
         check(&tcp(50000, 2049, &[0; 300]), MEDIUM);
         check(
             &tcp(50000, 445, &pktgen::smb::create_req(1, 1, "a.txt")[..]),

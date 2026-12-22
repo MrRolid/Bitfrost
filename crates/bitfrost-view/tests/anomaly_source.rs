@@ -20,7 +20,8 @@ use bitfrost_core::event::{Collect, StrKind};
 use bitfrost_core::parse::{LinkDir, linktype};
 use bitfrost_core::pktgen::{self, Eth, Ip, Proto};
 use bitfrost_core::watch::{self, Culprit, Detector, WatchConfig};
-use bitfrost_core::{FlowRecord, Palette, flags};
+use bitfrost_core::watchgen::{Conn, tunnel_pair};
+use bitfrost_core::{FlowRecord, Palette, Rng, flags};
 use bitfrost_view::flocks::Flocks;
 use bitfrost_view::planetarium::Planetarium;
 use bitfrost_view::topology::Topology;
@@ -38,6 +39,8 @@ const NEWDEV: [u8; 6] = [0x02, 0x42, 0xac, 0x11, 0x00, 0x07];
 const SCANNER: [u8; 6] = [0x3c, 0x22, 0xfb, 0x11, 0x22, 0x33];
 const POISONER: [u8; 6] = [0x94, 0x83, 0xc4, 0x01, 0x02, 0x03];
 const ROGUE: [u8; 6] = [0x00, 0x14, 0x22, 0x07, 0x07, 0x07];
+const LOGIN: [u8; 6] = [0x00, 0x1b, 0x21, 0x3a, 0x6c, 0x71];
+const TUNNEL: [u8; 6] = [0x00, 0x1b, 0x21, 0x3a, 0x6c, 0x72];
 
 fn lan(last: u8) -> [u8; 4] {
     [192, 168, 1, last]
@@ -271,6 +274,43 @@ fn highlighted_entity_is_the_culprit_from_the_evidence() {
     );
     assert_eq!(r.of(Detector::RogueDhcp).ip, Some(ip16(rogue)));
 
+    // 5. A device logs in to a server without encryption: the client is
+    // marked, not the server.
+    let t = 70 * S;
+    let login = lan(41);
+    let mut c = Conn::open(Eth::new(LOGIN, NAS), Ip::v4(login, lan(40)), 50_200, 21, 0);
+    c.down("220 ready\r\n")
+        .up("USER demo\r\n")
+        .up("PASS not-a-real-password\r\n")
+        .down("230 ok\r\n");
+    for (dt, f) in &c.frames {
+        r.feed(f, t + dt);
+    }
+    let c = r.of(Detector::CleartextLogin);
+    assert_eq!(c.ip, Some(ip16(login)));
+
+    // 6. A device tunnels data through the router's resolver: the client is
+    // marked, not the resolver.
+    let t = 80 * S;
+    let tunnel = lan(42);
+    let mut rng = Rng::new(3);
+    for k in 0..80u16 {
+        let p = tunnel_pair(
+            Eth::new(TUNNEL, ROUTER),
+            tunnel,
+            lan(GW),
+            k,
+            "example.net",
+            &mut rng,
+        );
+        let t = t + k as u64 * 250 * MS;
+        r.feed(&p.question, t);
+        r.feed(&p.answer, t + 20 * MS);
+    }
+    let c = r.of(Detector::DnsTunnel);
+    assert_eq!((c.ip, c.mac), (Some(ip16(tunnel)), Some(TUNNEL)));
+    assert!(!r.culprits.iter().any(|(_, c)| c.ip == Some(ip16(lan(GW)))));
+
     let culprits: Vec<Culprit> = r.culprits.iter().map(|(_, c)| *c).collect();
     assert!(!r.marked.is_empty());
 
@@ -349,7 +389,7 @@ fn highlighted_entity_is_the_culprit_from_the_evidence() {
             "rogue body {b:?} is no culprit"
         );
     }
-    for a in [dev, scanner, rogue] {
+    for a in [dev, scanner, rogue, login, tunnel] {
         assert!(
             rogues.contains(&ip16(a)),
             "{a:?} not a rogue body: {rogues:?}"
@@ -363,7 +403,7 @@ fn culprit_fields_per_detector() {
     for d in Detector::ALL {
         let none = matches!(
             d,
-            Detector::MacFlood | Detector::SynFlood | Detector::RstStorm | Detector::DnsTunnel
+            Detector::MacFlood | Detector::SynFlood | Detector::RstStorm
         );
         let text = format!(
             "x{}{}{}{}{}",

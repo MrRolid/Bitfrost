@@ -313,6 +313,7 @@ mod tests {
                 "share",
                 "why",
                 "detector",
+                "client",
             ] {
                 fa.set(k, FluentValue::from("x"));
             }

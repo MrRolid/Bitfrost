@@ -193,9 +193,9 @@ impl Night {
 /// - floods of SYN or RST packets: the flocks, where the sender is a
 ///   predator scattering the birds;
 /// - everything about a LAN device (new, returning, ARP, rogue DHCP or
-///   router, poisoning, MAC flood, foreign DNS): the topology map, where its
-///   node is marked;
-/// - DNS tunnelling (reserved): the DNS tree.
+///   router, poisoning, MAC flood, foreign DNS, a login in plain text): the
+///   topology map, where its node is marked;
+/// - a DNS tunnel: the DNS tree, where the tunnel's branch is red.
 pub fn scene_for(det: Detector) -> SceneKind {
     match det {
         Detector::PortScan => SceneKind::Planetarium,
@@ -208,7 +208,8 @@ pub fn scene_for(det: Detector) -> SceneKind {
         | Detector::RogueRa
         | Detector::LlmnrPoison
         | Detector::MacFlood
-        | Detector::ForeignDns => SceneKind::Topology,
+        | Detector::ForeignDns
+        | Detector::CleartextLogin => SceneKind::Topology,
     }
 }
 

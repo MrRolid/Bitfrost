@@ -311,7 +311,8 @@ each panel shows one source with one scene and has its own camera:
    of DNS, so the tree opens with what was asked. Browsers and many systems use
    DNS over HTTPS / TLS, which is encrypted: when no plain DNS arrives for a
    minute, the root says so and counts the encrypted DNS flows (DoT, DoH to
-   well-known resolvers) instead of leaving the panel dark.
+   well-known resolvers) instead of leaving the panel dark. A branch that looks like
+   a DNS tunnel is red and names the client that asks.
 7. **Flocks** – one bird per active connection, flocks by kind of traffic around their
    nests; flight speed = packets per second; an anomaly is a red predator the
    flocks scatter from.
@@ -388,12 +389,28 @@ it.
 | Port scan | one source probing many ports of a target | warning |
 | New device | a MAC not seen while learning, in an earlier live run or in `known_macs` | warning |
 | Foreign DNS | a device asking a resolver nobody configured (grouped per device) | info |
+| Suspected DNS tunnel | one client asking under one domain in at least three of four suspicious ways within two minutes: many different names, long encoded-looking names, mostly TXT / NULL / CNAME questions, much data carried; "looks like a DNS tunnel", not proof | warning |
+| Unencrypted login | a password sent unencrypted: HTTP Basic, FTP, POP3, IMAP, SMTP, Telnet; one line per client, server and protocol with a counter | warning |
 | Device returned | a known device sending again after a long silence (see below) | notice |
 
 What it deliberately does **not** report: gratuitous ARP at boot, a DHCP
 lease that moves an address after a quiet period, VRRP / HSRP / CARP virtual
-MACs, DHCP renewals, normal mDNS announcements, the Bonjour sleep proxy.
+MACs, DHCP renewals, normal mDNS announcements, the Bonjour sleep proxy, CDN
+and cloud host names, blocklist and antivirus lookups over DNS, reverse DNS,
+SPF / DKIM / DMARC records, logins after STARTTLS or over TLS, anonymous FTP.
 SPEC 2.7 lists every rule and threshold.
+
+**Logins and privacy.** The unencrypted-login detector only notes *that* a
+password was sent. The password and the user name are never kept, logged,
+shown or hashed, and not even their length: such a packet has no payload
+sample and counts as 64 bytes. The evidence is the protocol, the client, the
+server and the port. (A password typed over Telnet is one packet per key;
+those packets are shown like any others.)
+
+**On and off.** Settings → Detectors switches every detector on or off, at
+once and for the running source; `disable = [...]` in `[watch]` does the same
+in the config. `dns_tunnel_ignore` there lists the few services that send
+data in DNS by design (antivirus and mail reputation lookups).
 
 Severity decides how loud it is: **info** is a line in the anomaly box,
 **notice** (orange ◆) adds a line in the event log and a soft chime,
@@ -439,7 +456,11 @@ What it **cannot** see:
   capture on a mirror (SPAN) port, a hub, the router itself or with
   `--promisc` on a network where it helps (Wi-Fi in monitor mode is planned).
 - **Encrypted protocols** stay encrypted: DNS over HTTPS / TLS, VPNs and TLS
-  content are invisible, so the foreign-DNS detector only sees plain DNS.
+  content are invisible, so the foreign-DNS and DNS tunnel detectors only see
+  plain DNS. **DNS over HTTPS (DoH) and DNS over TLS (DoT) are not covered**: a
+  tunnel inside them is not found.
+- **A slow DNS tunnel** (a few names a minute) stays below the thresholds, and
+  logins are recognised on the usual ports (HTTP on any port).
 - **Anything that looks normal**: a careful attacker who stays below the
   thresholds or uses a learned device is not reported.
 - **Before learning ends** the network's normal state is still being learned.
@@ -483,8 +504,8 @@ profiles:
   AS numbers 64500–64510), used only in demo mode and marked "demo data" in
   the legend and the info card. Real captures use only the real ASN snapshot.
 - **office**: a busy office machine with every traffic class. `--scan` adds wide
-  port scans. It stages its own ARP spoofing, rogue DHCP, LLMNR poisoning and a
-  colleague's laptop coming back from lunch, and learns its devices for 15 s
+  port scans. It stages its own ARP spoofing, rogue DHCP, LLMNR poisoning, a DNS
+  tunnel, an unencrypted login and a colleague's laptop coming back from lunch, and learns its devices for 15 s
   instead of two minutes.
 
 The home profile plays a deterministic ten-minute timeline that loops; the HUD
@@ -517,6 +538,8 @@ intervals, the lunch every 300 s):
 | ARP spoofing | 33 s | a compromised workstation claims the gateway's address |
 | rogue DHCP | 47 s | a travel router answers DHCP with its own gateway and DNS |
 | LLMNR poisoning | 61 s | the compromised workstation answers every name query |
+| DNS tunnel | 62 s, found at 72 s | the compromised workstation sends data out in DNS questions under `example.net` |
+| unencrypted login | 75 s | a workstation logs in to an old file server over plain FTP; later logins only raise the counter |
 | back from lunch | 140 s | the colleague's laptop `dana-laptop`, seen while learning, returns: a return notice |
 
 The attacks are only packets; the detectors find them on their own.
@@ -596,7 +619,8 @@ The scenes take turns, driven by the data and never at random:
   shows its source: a port scan to the planetarium (the scanner is the rogue
   body), SYN floods and RST storms to the flocks (the predator), anything
   about a LAN device – new or returning devices, ARP spoofing, rogue DHCP or
-  IPv6 routers, poisoning, MAC floods, foreign DNS – to the topology map. It
+  IPv6 routers, poisoning, MAC floods, foreign DNS, unencrypted logins – to the
+  topology map, a suspected DNS tunnel to Yggdrasil (its branch is red). It
   stays at least 60 s; an anomaly for another scene waits for that, then
   the playlist goes on;
 - without traffic nothing switches: a still screen means a quiet network.

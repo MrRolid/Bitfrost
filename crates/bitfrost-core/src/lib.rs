@@ -25,6 +25,7 @@ pub mod snap;
 pub mod strings;
 pub mod visual;
 pub mod watch;
+pub mod watchgen;
 
 pub use classifier::Classifier;
 pub use counters::{CounterSnapshot, Counters};

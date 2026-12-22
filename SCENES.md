@@ -314,6 +314,8 @@ All findings in this table were fixed in M3a.
 - **Sound:** pulse to a leaf = a bell, pitch according to depth in the tree.
 - **Technique:** L-system for layout, branches as curves (SDF tube or
   lines), pulses as particles along the curve.
+- **Anomaly:** the branch of a suspected DNS tunnel is red and names the client,
+  only from the Watcher's evidence and for 60 s after its last note.
 - **Data:** StringEvent DNS (parsed into labels).
 
 ### 3.4 Storm – M, priority 2

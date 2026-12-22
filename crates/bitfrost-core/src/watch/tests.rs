@@ -210,11 +210,6 @@ fn disabled_detectors_stay_silent() {
     home(&mut t);
     t.feed(&pktgen::arp_reply(LAPTOP, GW, NAS, lan(40)), 20 * S);
     t.quiet();
-    assert!(
-        Detector::ALL
-            .iter()
-            .all(|d| d.enabled() == (*d != Detector::DnsTunnel))
-    );
     assert_eq!(Detector::from_key("rogue_dhcp"), Some(Detector::RogueDhcp));
 }
 
@@ -1129,4 +1124,154 @@ fn return_is_on_by_default_and_follows_the_watch_list() {
     assert_eq!(t.of(Detector::Return).len(), 1);
     assert_eq!(duration_text(45), "45 s");
     assert_eq!(duration_text(45 * 60 + 7), "45 min");
+}
+
+// ---------------------------------------------------------------- logins
+
+/// Feeds frames as the live capture would deliver them.
+fn feed_cut(t: &mut T, f: &[u8], ts: u64) -> bool {
+    let n = crate::snap::snap_policy(linktype::ETHERNET, f, 512) as usize;
+    let p = parse::parse(linktype::ETHERNET, &f[..f.len().min(n)], f.len() as u32).unwrap();
+    let v = t.w.check(&p, ts);
+    for n in t.w.drain_notes() {
+        check_ids(&n);
+        t.notes.push(n);
+    }
+    t.marked += v.mark as u64;
+    v.mark
+}
+
+#[test]
+fn every_plain_login_alerts_once_and_the_lookalikes_never() {
+    for c in crate::watchgen::logins("kim", "s3cret pw") {
+        let mut t = T::new(WatchConfig::default());
+        for (ts, f) in &c.frames {
+            feed_cut(&mut t, f, *ts);
+        }
+        t.w.flush(u64::MAX / 2);
+        t.notes.extend(t.w.drain_notes());
+        let got = t.of(Detector::CleartextLogin);
+        let Some(want) = c.want else {
+            assert!(got.is_empty(), "{}: {got:?}", c.name);
+            assert_eq!(t.marked, 0, "{}", c.name);
+            continue;
+        };
+        assert_eq!(got.len(), 1, "{}: exactly one alert", c.name);
+        assert_eq!(got[0].sev, Severity::Warn);
+        let keys: Vec<&str> = got[0].fields.iter().map(|f| f.0).collect();
+        assert_eq!(keys, ["protocol", "client", "server", "port"], "{}", c.name);
+        assert_eq!(
+            got[0].field("protocol").as_deref(),
+            Some(want),
+            "{}",
+            c.name
+        );
+        assert!(got[0].culprit().unwrap().ip.is_some());
+        assert_eq!(t.marked, c.logins as u64, "{}: marked packets", c.name);
+        let last = t
+            .notes
+            .iter()
+            .rev()
+            .find(|n| n.det == Detector::CleartextLogin)
+            .and_then(|n| decode(&n.text))
+            .unwrap();
+        assert_eq!(last.occurrences, c.logins, "{}: counter", c.name);
+    }
+}
+
+#[test]
+fn repeated_logins_only_count_even_with_many_servers() {
+    // A monitoring server that polls 100 devices with HTTP Basic: more
+    // than there are incident slots; still one alert per device.
+    let mut t = T::new(WatchConfig::default());
+    let req = b"GET / HTTP/1.1\r\nAuthorization: Basic eDp5\r\n\r\n";
+    for round in 0..5u64 {
+        for k in 0..100u8 {
+            let f = pktgen::frame(
+                &Eth::new(LAPTOP, ROUTER),
+                Ip::v4(lan(9), [198, 51, 100, k]),
+                Proto::Tcp {
+                    sport: 40_000 + k as u16,
+                    dport: 80,
+                    flags: tcpflag::ACK | tcpflag::PSH,
+                    seq: 1 + round as u32 * 100,
+                    ack: 1,
+                },
+                req,
+            );
+            assert!(t.feed(&f, round * 60 * S + k as u64 * 10 * MS));
+        }
+    }
+    assert_eq!(t.of(Detector::CleartextLogin).len(), 100);
+}
+
+// ---------------------------------------------------------------- DNS tunnel
+
+#[test]
+fn dns_tunnels_are_found_and_the_lookalikes_stay_quiet() {
+    for c in crate::watchgen::dns() {
+        let mut cfg = WatchConfig::default();
+        cfg.tunnel_ignore.extend(c.ignore.map(str::to_string));
+        let mut t = T::new(cfg);
+        for (ts, f) in &c.frames {
+            feed_cut(&mut t, f, *ts);
+        }
+        let got = t.of(Detector::DnsTunnel);
+        match c.want {
+            None => {
+                assert!(got.is_empty(), "{}: {got:?}", c.name);
+                assert_eq!(t.marked, 0, "{}", c.name);
+            }
+            Some(domain) => {
+                assert_eq!(got.len(), 1, "{}: {got:?}", c.name);
+                let n = &got[0];
+                assert_eq!(n.field("domain").as_deref(), Some(domain), "{}", c.name);
+                assert_eq!(
+                    n.culprit().unwrap().ip,
+                    parse_ip(&n.field("client").unwrap()),
+                );
+                assert!(n.field("client").unwrap().starts_with("192.0.2.1"));
+                for k in ["unique-names", "bytes", "window-s"] {
+                    assert!(n.field(k).unwrap().parse::<u64>().unwrap() > 0);
+                }
+                assert!(n.summary.contains("looks-like-dns-tunnel"));
+                assert!(t.marked > 10, "{}: marked {}", c.name, t.marked);
+            }
+        }
+    }
+}
+
+#[test]
+fn no_single_dns_signal_is_enough() {
+    let run = |mut ask: Box<dyn FnMut(u32) -> (String, u16, usize)>| {
+        let mut t = T::new(WatchConfig::default());
+        for k in 0..600u32 {
+            let (name, qtype, answer) = ask(k);
+            let data = vec![7u8; answer];
+            let p = crate::watchgen::dns_pair(
+                Eth::new(LAPTOP, ROUTER),
+                [192, 0, 2, 9],
+                [192, 0, 2, 1],
+                k as u16,
+                &name,
+                qtype,
+                &[pktgen::DnsRr::Raw(&name, 16, &data, 1)],
+            );
+            t.feed(&p.question, k as u64 * 100 * MS);
+            t.feed(&p.answer, k as u64 * 100 * MS + MS);
+        }
+        t.quiet();
+    };
+    // Many unique names.
+    run(Box::new(|k| (format!("h{k}.example.com"), 1, 0)));
+    // Long encoded labels (a few names, or the encoded share would come
+    // with many names).
+    run(Box::new(|k| {
+        let l = format!("{}a7f3c9e1b5d2084f6ea1c3b7d9f2", k % 30);
+        (format!("{l}.example.com"), 1, 0)
+    }));
+    // TXT questions only.
+    run(Box::new(|_| ("policy.sub.example.com".into(), 16, 0)));
+    // Large answers only.
+    run(Box::new(|_| ("big.sub.example.com".into(), 1, 900)));
 }

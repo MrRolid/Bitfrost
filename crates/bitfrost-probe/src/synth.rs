@@ -19,9 +19,11 @@ use bitfrost_core::{
     flags, kind, l7,
 };
 
+use bitfrost_core::classifier::{Classifier, Config, RawPacket};
 use bitfrost_core::parse::{self, linktype};
 use bitfrost_core::pktgen::{self, Ip, Proto};
-use bitfrost_core::watch::{Watch, WatchConfig};
+use bitfrost_core::watch::WatchConfig;
+use bitfrost_core::watchgen::{Conn, tunnel_pair};
 
 use crate::feed::{self, Feed, FeedSink};
 
@@ -137,13 +139,48 @@ pub struct Synth {
     /// frames while it is in the office.
     next_lunch_ns: u64,
     laptop_frames: Vec<u64>,
+    /// An unencrypted FTP login, a DNS tunnel: frames to send (latest
+    /// first), each through the whole classifier.
+    next_ftp_login_ns: u64,
+    next_tunnel_ns: u64,
+    real_frames: Vec<(u64, Vec<u8>)>,
     next_flush_ns: u64,
     /// Flows created in `new()` (no sink yet) still need their records.
     unannounced: Vec<u32>,
     /// The real anomaly detectors (SCENES 0.1): the staged scan and the
     /// unknown MAC are built as real frames and only marked when these
-    /// find them.
-    watch: Watch,
+    /// find them. The classifier around them decodes the attacks that
+    /// need it (flow records, DNS messages) from the same frames.
+    cls: Box<Classifier>,
+}
+
+/// Flow ids of the frames that go through the classifier: apart from the
+/// synthetic flows' ids.
+const REAL_FLOWS: u32 = 0x2000_0000;
+
+/// Passes the classifier's output on with its own flow ids.
+struct RealOut<'a>(&'a mut FeedSink);
+
+impl bitfrost_core::Output for RealOut<'_> {
+    fn string(&mut self, mut s: StringEvent) {
+        s.flow_id |= REAL_FLOWS;
+        self.0.push_string(s);
+    }
+    fn flow(&mut self, mut r: FlowRecord) {
+        r.flow_id |= REAL_FLOWS;
+        self.0.push_flow(r);
+    }
+    fn payload_seen(&mut self) {
+        self.0.payload_seen();
+    }
+    fn payload(&mut self, mut p: PayloadSample) {
+        p.flow_id |= REAL_FLOWS;
+        self.0.push_payload(p);
+    }
+    fn dns(&mut self, mut d: DnsSample) {
+        d.flow_id |= REAL_FLOWS;
+        self.0.push_dns(d);
+    }
 }
 
 /// The office demo's gateway (its frame starts the detector's learning).
@@ -172,6 +209,14 @@ pub const OFFICE_RETURN_NS: u64 = 120_000_000_000;
 /// First return of the laptop, then one per lunch cycle.
 pub const OFFICE_LUNCH_BACK_NS: u64 = 140_000_000_000;
 const OFFICE_LUNCH_CYCLE_NS: u64 = 300_000_000_000;
+/// An old file server that only speaks plain FTP.
+const FILES_MAC: [u8; 6] = [0x00, 0x14, 0x22, 0x0c, 0x77, 0x1e];
+const FILES_IP: [u8; 4] = [192, 168, 1, 30];
+/// The domain of the staged DNS tunnel.
+const TUNNEL_DOMAIN: &str = "example.net";
+/// Questions per tunnel episode and their distance.
+const TUNNEL_QUESTIONS: u16 = 300;
+const TUNNEL_STEP_NS: u64 = 250_000_000;
 /// Scanner and target of the staged port scan.
 const SCAN_SRC: [u8; 4] = [10, 13, 37, 66];
 const SCAN_DST: [u8; 4] = [192, 168, 1, 20];
@@ -409,9 +454,12 @@ impl Synth {
             next_llmnr_ns: 61_000_000_000,
             next_lunch_ns: OFFICE_LUNCH_BACK_NS,
             laptop_frames: Vec::new(),
+            next_ftp_login_ns: 75_000_000_000,
+            next_tunnel_ns: 62_000_000_000,
+            real_frames: Vec::new(),
             next_flush_ns: 2_000_000_000,
             unannounced: Vec::new(),
-            watch: Watch::new(WatchConfig {
+            cls: Box::new(office_classifier(WatchConfig {
                 learn_ns: OFFICE_LEARN_NS,
                 // An office network documents its gateway and DHCP server.
                 gateway: Some(GW_IP),
@@ -421,7 +469,7 @@ impl Synth {
                     ..Default::default()
                 },
                 ..WatchConfig::default()
-            }),
+            })),
         };
         // The devices the detector sees while it learns: the gateway, the
         // workstations of the staged episodes.
@@ -430,18 +478,19 @@ impl Synth {
             (EVIL_MAC, EVIL_IP),
             (WS_MAC, WS_IP),
             (LAPTOP_MAC, LAPTOP_IP),
+            (FILES_MAC, FILES_IP),
         ] {
             let f = pktgen::arp_request(mac, ip, SCAN_DST);
             if let Ok(p) = parse::parse(linktype::ETHERNET, &f, f.len() as u32) {
-                s.watch.check(&p, 0);
+                s.cls.watch.check(&p, 0);
             }
         }
         // The laptop renews its lease (with its host name) before lunch.
         let f = laptop_dhcp();
         if let Ok(p) = parse::parse(linktype::ETHERNET, &f, f.len() as u32) {
-            s.watch.check(&p, 0);
+            s.cls.watch.check(&p, 0);
         }
-        let _ = s.watch.drain_notes().count();
+        let _ = s.cls.watch.drain_notes().count();
         // Long-lived background flows: VPN tunnels and an SSH session.
         s.spawn(Profile::WireGuard);
         s.spawn(Profile::Ipsec);
@@ -586,6 +635,19 @@ impl Synth {
             self.laptop_frames.pop();
             let f = pktgen::arp_request(LAPTOP_MAC, LAPTOP_IP, GW_IP);
             self.staged(Profile::Arp, &[f], sink);
+        }
+        if self.now_ns >= self.next_ftp_login_ns {
+            self.next_ftp_login_ns = self.now_ns + 97_000_000_000;
+            self.ftp_login();
+        }
+        if self.now_ns >= self.next_tunnel_ns {
+            self.next_tunnel_ns = self.now_ns + 240_000_000_000;
+            self.dns_tunnel();
+        }
+        while self.real_frames.last().is_some_and(|f| self.now_ns >= f.0) {
+            if let Some((_, f)) = self.real_frames.pop() {
+                self.real(&f, sink);
+            }
         }
         if self.now_ns >= self.next_flush_ns {
             self.next_flush_ns =
@@ -1529,11 +1591,11 @@ impl Synth {
         let Ok(p) = parse::parse(lt, frame, frame.len() as u32) else {
             return;
         };
-        let v = self.watch.check(&p, ev.ts_ns);
+        let v = self.cls.watch.check(&p, ev.ts_ns);
         if v.mark {
             ev.flags |= flags::ANOMALY;
         }
-        for n in self.watch.drain_notes() {
+        for n in self.cls.watch.drain_notes() {
             sink.push_string(StringEvent {
                 ts_ns: ev.ts_ns,
                 flow_id: ev.flow_id,
@@ -1633,6 +1695,74 @@ impl Synth {
         self.staged(Profile::Mdns, &frames, sink);
     }
 
+    /// One frame through the whole classifier, as a capture would.
+    fn real(&mut self, frame: &[u8], sink: &mut FeedSink) {
+        let ev = self.cls.process_with(
+            &RawPacket {
+                ts_ns: self.now_ns,
+                linktype: linktype::ETHERNET,
+                data: frame,
+                wire_len: frame.len() as u32,
+                dir: parse::LinkDir::Unknown,
+                source_id: SOURCE_NET,
+            },
+            &mut RealOut(sink),
+        );
+        if let Some(mut ev) = ev {
+            ev.flow_id |= REAL_FLOWS;
+            sink.push(ev);
+        }
+        // The other staged frames are judged as on-link.
+        self.cls.watch.set_src_on_link(true);
+        self.cls.watch.set_link_known(true);
+    }
+
+    /// Frames to send from now on (times relative to now).
+    fn send_real(&mut self, frames: impl IntoIterator<Item = (u64, Vec<u8>)>) {
+        let now = self.now_ns;
+        self.real_frames
+            .extend(frames.into_iter().map(|(t, f)| (now + t, f)));
+        self.real_frames.sort_by_key(|f| std::cmp::Reverse(f.0));
+    }
+
+    /// A workstation fetches a file from the old server over plain FTP.
+    fn ftp_login(&mut self) {
+        let port = 50_000 + (self.now_ns / 1_000_000_000 % 10_000) as u16;
+        let mut c = Conn::open(
+            pktgen::Eth::new(WS_MAC, FILES_MAC),
+            Ip::v4(WS_IP, FILES_IP),
+            port,
+            21,
+            0,
+        );
+        c.down("220 files.corp.local FTP ready\r\n")
+            .up("USER demo\r\n")
+            .down("331 Password required\r\n")
+            .up("PASS not-a-real-password\r\n")
+            .down("230 Logged in\r\n")
+            .up("CWD /plans\r\n")
+            .down("250 OK\r\n")
+            .up("RETR floor-2.pdf\r\n")
+            .down("150 Opening data connection\r\n");
+        self.send_real(c.frames);
+    }
+
+    /// The compromised workstation smuggles data out in DNS questions to
+    /// the office resolver.
+    fn dns_tunnel(&mut self) {
+        // Its own generator: the rest of the demo stays as it was.
+        let mut rng = Rng::new(self.now_ns);
+        let eth = pktgen::Eth::new(EVIL_MAC, GW_MAC);
+        let mut frames = Vec::new();
+        for k in 0..TUNNEL_QUESTIONS {
+            let t = k as u64 * TUNNEL_STEP_NS;
+            let p = tunnel_pair(eth.clone(), EVIL_IP, GW_IP, k, TUNNEL_DOMAIN, &mut rng);
+            frames.push((t, p.question));
+            frames.push((t + 20_000_000, p.answer));
+        }
+        self.send_real(frames);
+    }
+
     /// A device the network has not seen asks for an address (ARP from an
     /// unknown MAC); the new-device detector decides.
     fn unknown_mac(&mut self, sink: &mut FeedSink) {
@@ -1670,6 +1800,21 @@ impl Synth {
         };
         sink.push(ev);
     }
+}
+
+/// The office demo's classifier: its detectors, and the office subnet as
+/// the link.
+fn office_classifier(watch: WatchConfig) -> Classifier {
+    let mut c = Classifier::new(Config {
+        flow_slots: 256,
+        watch,
+        ..Config::default()
+    });
+    c.set_iface_nets(
+        vec![bitfrost_core::netmodel::Cidr::parse("192.168.1.0/24").expect("valid")],
+        Vec::new(),
+    );
+    c
 }
 
 fn sample_text(text: &[u8], cursor: usize) -> [u8; 8] {
@@ -1822,7 +1967,7 @@ impl SyncDemo {
     /// Counters of the detectors that raised every anomaly so far.
     pub fn watch_stats(&self) -> bitfrost_core::watch::WatchStats {
         match &self.inner {
-            Inner::Office(b) => b.0.watch.stats,
+            Inner::Office(b) => b.0.cls.watch.stats,
             Inner::Home(h) => h.classifier().watch.stats,
         }
     }
@@ -1996,6 +2141,8 @@ mod tests {
                     Detector::RogueDhcp,
                     Detector::LlmnrPoison,
                     Detector::Return,
+                    Detector::DnsTunnel,
+                    Detector::CleartextLogin,
                 ],
             ),
             (

@@ -21,6 +21,10 @@
 //! - Layout is a pure function of the names (hash → angle), so the same
 //!   name always grows in the same place.
 //!
+//! - A DNS tunnel the Watcher found: the branch of its domain and all
+//!   names under it are red for [`TUNNEL_HOLD_S`] after the last note, and
+//!   the domain's label names the client that asks.
+//!
 //! Without DNS traffic nothing moves; the tree only loses leaves as their
 //! TTLs run out.
 //!
@@ -36,6 +40,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use bitfrost_core::markup as mk;
+use bitfrost_core::watch::{self, Detector};
 use bitfrost_core::{DnsSample, VisualClass, l7};
 use glam::Vec3;
 
@@ -69,6 +74,9 @@ pub const FALL_S: f64 = 2.5;
 pub const GROW_S: f64 = 1.0;
 /// No plain DNS for this long: the caption about encrypted DNS.
 pub const QUIET_S: f64 = 60.0;
+/// A tunnel's branch stays red this long after the Watcher's last note
+/// about it (updates come every few seconds while it goes on).
+pub const TUNNEL_HOLD_S: f64 = 60.0;
 /// DNS messages a panel keeps for a later switch to the tree.
 pub const HISTORY_S: f64 = 300.0;
 pub const HISTORY_MAX: usize = 4096;
@@ -153,6 +161,7 @@ const GREY: [f32; 3] = [0.42, 0.44, 0.48];
 const GRAFT: [f32; 3] = [0.35, 0.9, 1.0];
 const PULSE: [f32; 3] = [1.0, 0.95, 0.72];
 const ROOT: [f32; 3] = [1.0, 0.86, 0.55];
+const TUNNEL: [f32; 3] = [1.0, 0.16, 0.14];
 
 /// Objects and effects (legend coverage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,10 +184,11 @@ pub enum YggElem {
     Growth,
     Labels,
     Sampling,
+    Tunnel,
 }
 
 impl YggElem {
-    pub const ALL: [YggElem; 18] = [
+    pub const ALL: [YggElem; 19] = [
         YggElem::Root,
         YggElem::Branch,
         YggElem::Thickness,
@@ -197,6 +207,7 @@ impl YggElem {
         YggElem::Growth,
         YggElem::Labels,
         YggElem::Sampling,
+        YggElem::Tunnel,
     ];
 }
 
@@ -255,6 +266,21 @@ pub fn path(name: &str) -> Vec<String> {
         out.push(labels.join("."));
     }
     out
+}
+
+/// Tunnels kept at most.
+const TUNNELS: usize = 8;
+
+/// The tunnel a Watcher note is about, if it is about one.
+pub fn tunnel_of(text: &str, now: f64) -> Option<Tunnel> {
+    let v = watch::decode(text).filter(|v| v.det == Detector::DnsTunnel)?;
+    let raw = |key: &str| v.fields.iter().find(|(k, _)| *k == key).map(|f| f.1);
+    Some(Tunnel {
+        domain: v.field("domain")?,
+        client: v.culprit().and_then(|c| c.ip),
+        client_text: raw("client").unwrap_or_default().to_string(),
+        seen: now,
+    })
 }
 
 fn name_hash(s: &str) -> u32 {
@@ -366,6 +392,17 @@ struct Pulse {
     pid: u32,
 }
 
+/// A DNS tunnel from the Watcher's evidence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tunnel {
+    pub domain: String,
+    /// The client that asks: (address, IPv6), and as marked-up text.
+    pub client: Option<([u8; 16], bool)>,
+    pub client_text: String,
+    /// Time of the last note (scene time).
+    pub seen: f64,
+}
+
 pub struct Yggdrasil {
     pub cam: OrbitCam,
     nodes: BTreeMap<String, Node>,
@@ -388,6 +425,7 @@ pub struct Yggdrasil {
     last_plain: Option<f64>,
     /// Encrypted DNS flows seen in the last [`QUIET_S`] (set by the viewer).
     encrypted: u32,
+    tunnels: Vec<Tunnel>,
 }
 
 impl Yggdrasil {
@@ -438,6 +476,7 @@ impl Yggdrasil {
             gpu: Some(PrimGpu::new(ctx, shared, "yggdrasil", PRIM_CAP)),
             last_plain: None,
             encrypted: 0,
+            tunnels: Vec::new(),
         }
     }
 
@@ -460,7 +499,46 @@ impl Yggdrasil {
             gpu: None,
             last_plain: None,
             encrypted: 0,
+            tunnels: Vec::new(),
         }
+    }
+
+    /// An anomaly note of the Watcher: only DNS tunnels belong to the tree.
+    pub fn on_note(&mut self, text: &str, now: f64) {
+        let Some(t) = tunnel_of(text, now) else {
+            return;
+        };
+        self.add_tunnel(t);
+    }
+
+    /// A tunnel (also one the panel remembered from before the switch to
+    /// the tree).
+    pub fn add_tunnel(&mut self, t: Tunnel) {
+        self.tunnels
+            .retain(|o| (&o.domain, &o.client) != (&t.domain, &t.client));
+        self.tunnels.push(t);
+        if self.tunnels.len() > TUNNELS {
+            self.tunnels.remove(0);
+        }
+    }
+
+    /// The tunnel a name belongs to: its domain or anything under it.
+    fn tunnel(&self, name: &str) -> Option<&Tunnel> {
+        self.tunnels.iter().rev().find(|t| {
+            self.now - t.seen < TUNNEL_HOLD_S
+                && name
+                    .strip_suffix(t.domain.as_str())
+                    .is_some_and(|p| p.is_empty() || p.ends_with('.'))
+        })
+    }
+
+    /// Names drawn as part of a tunnel now (tests).
+    pub fn tunnel_names(&self) -> Vec<String> {
+        self.nodes
+            .keys()
+            .filter(|k| self.tunnel(k).is_some())
+            .cloned()
+            .collect()
     }
 
     /// Make sure every node on the way to `name` exists; returns whether
@@ -904,7 +982,11 @@ impl Yggdrasil {
             let (a, c) = (p.pos, n.pos);
             let segs = 10;
             let activity = (n.sub / 8.0).min(1.0);
-            let wood = lerp3(WOOD, [0.9, 0.72, 0.45], activity);
+            let wood = if self.tunnel(name).is_some() {
+                TUNNEL
+            } else {
+                lerp3(WOOD, [0.9, 0.72, 0.45], activity)
+            };
             let mut prev = a;
             for i in 1..=segs {
                 let t = grow * i as f32 / segs as f32;
@@ -953,10 +1035,13 @@ impl Yggdrasil {
             }
         }
         // Leaves.
-        for (_, n) in self.drawn_leaves() {
-            let Some((rgb, style, r, i)) = self.leaf_look(n) else {
+        for (name, n) in self.drawn_leaves() {
+            let Some((mut rgb, style, r, i)) = self.leaf_look(n) else {
                 continue;
             };
+            if self.tunnel(name).is_some() {
+                rgb = TUNNEL;
+            }
             pr.disc(self.leaf_pos(n), r, rgb, i, n.pid, style);
         }
         // Pulses from the root up the branch to the asked name; drawn as a
@@ -1078,14 +1163,23 @@ impl Yggdrasil {
         let selected = |n: &Node| sel != 0 && n.pid == sel;
         let negative = |n: &Node| matches!(n.leaf, Some(LeafState::NxDomain | LeafState::Error));
         let new = |n: &Node| now - n.born < NEW_S;
+        let tunnel_domain = |k: &str| self.tunnel(k).is_some_and(|t| t.domain == k);
         let mut extra: Vec<(&String, &Node)> = visible
             .iter()
             .copied()
-            .filter(|(_, n)| selected(n) || (n.leaf.is_some() && (negative(n) || new(n))))
+            .filter(|(k, n)| {
+                // Of a tunnel's names only the domain is labelled: the rest
+                // is encoded data.
+                if tunnel_domain(k) {
+                    return true;
+                }
+                selected(n)
+                    || (n.leaf.is_some() && (negative(n) || new(n)) && self.tunnel(k).is_none())
+            })
             .collect();
         extra.sort_by(|a, b| {
-            (selected(b.1), negative(b.1))
-                .cmp(&(selected(a.1), negative(a.1)))
+            (selected(b.1), tunnel_domain(b.0), negative(b.1))
+                .cmp(&(selected(a.1), tunnel_domain(a.0), negative(a.1)))
                 .then(b.1.born.total_cmp(&a.1.born))
                 .then(a.0.cmp(b.0))
         });
@@ -1099,7 +1193,7 @@ impl Yggdrasil {
         let mut top: Vec<(&String, &Node)> = visible
             .iter()
             .copied()
-            .filter(|(_, n)| n.depth >= 2 && n.sub > 0.0)
+            .filter(|(k, n)| n.depth >= 2 && n.sub > 0.0 && self.tunnel(k).is_none())
             .filter(|kv| !extra.iter().any(|e| e.0 == kv.0))
             .collect();
         top.sort_by(|a, b| b.1.sub.total_cmp(&a.1.sub).then(a.0.cmp(b.0)));
@@ -1131,9 +1225,10 @@ impl Yggdrasil {
             let Some(text) = self.label_text(k, n, ui) else {
                 continue;
             };
+            let tunnel = self.tunnel(k).filter(|t| &t.domain == k);
             let head = if selected(n) {
                 gold
-            } else if negative(n) {
+            } else if negative(n) || tunnel.is_some() {
                 red
             } else if n.depth == 1 {
                 tld_c
@@ -1154,6 +1249,14 @@ impl Yggdrasil {
             };
             if let Some(s) = state {
                 lines.push((s, info_c));
+            }
+            if let Some(t) = tunnel {
+                lines.push((ui.t("yg-tunnel"), red));
+                let client = ui.render(&t.client_text);
+                lines.push((
+                    ui.ta("yg-tunnel-client", &[("client", client.as_str().into())]),
+                    red,
+                ));
             }
             let ls: Vec<labelstyle::Line<'_>> =
                 lines.iter().map(|(t, c)| (t.as_str(), *c)).collect();
@@ -1264,6 +1367,16 @@ impl Yggdrasil {
     /// camera (the tree has names, not hosts); None when the name has no
     /// leaf drawn.
     pub fn locate(&self, s: &crate::kiosk_cam::Subject) -> Option<Vec3> {
+        // The client of a tunnel: where its domain grows.
+        if let crate::kiosk_cam::Subject::Host { ip: Some(ip), .. } = s {
+            return self
+                .tunnels
+                .iter()
+                .rev()
+                .filter(|t| self.now - t.seen < TUNNEL_HOLD_S && t.client == Some(*ip))
+                .find_map(|t| self.nodes.get(&t.domain))
+                .map(|n| n.pos);
+        }
         let crate::kiosk_cam::Subject::Flow {
             name: Some(name), ..
         } = s
@@ -1435,6 +1548,11 @@ pub fn yggdrasil_legend() -> Vec<LegendItem> {
             Icon::Comet(VisualClass::Plain),
             vec![fx(YggElem::Pulse)],
         ),
+        item(
+            "tunnel",
+            Icon::Sphere(VisualClass::Anomaly, false),
+            vec![fx(YggElem::Tunnel)],
+        ),
         item("labels", Icon::Labels, vec![fx(YggElem::Labels)]),
         item("sampling", Icon::Badge("1:N"), vec![fx(YggElem::Sampling)]),
     ];
@@ -1494,6 +1612,53 @@ mod tests {
             reverse_ip("5.1.168.192.in-addr.arpa"),
             Some(std::net::Ipv4Addr::new(192, 168, 1, 5).into())
         );
+    }
+
+    /// A tunnel note marks its domain and everything under it, not the
+    /// parent or a neighbour, names the client and ends after its hold.
+    #[test]
+    fn a_dns_tunnel_marks_its_branch_and_client() {
+        use bitfrost_core::markup::{domain, ip, meta};
+        let note = format!(
+            "x{}{}{}{}{}",
+            meta("v1|w|n|1|1|1|0|0|dns-tunnel|dns-tunnel"),
+            meta("f|client"),
+            ip("192.168.1.77"),
+            meta("f|domain"),
+            domain("example.net"),
+        );
+        let mut y = Yggdrasil::model();
+        for n in ["a1.example.net", "b2.example.net", "www.example.com"] {
+            y.ingest(&q(n), 7, 1.0);
+        }
+        y.tick(1.0);
+        assert!(y.tunnel_names().is_empty());
+        y.on_note("not a note", 2.0);
+        y.on_note(&note, 2.0);
+        y.tick(2.0);
+        assert_eq!(
+            y.tunnel_names(),
+            ["a1.example.net", "b2.example.net", "example.net"]
+        );
+        // The director camera finds the client where its domain grows.
+        let host = |last: u8| {
+            let mut a = [0u8; 16];
+            a[..4].copy_from_slice(&[192, 168, 1, last]);
+            crate::kiosk_cam::Subject::Host {
+                ip: Some((a, false)),
+                mac: None,
+            }
+        };
+        assert_eq!(y.locate(&host(77)), Some(y.nodes["example.net"].pos));
+        assert_eq!(y.locate(&host(78)), None);
+        // A second note keeps it red; it ends TUNNEL_HOLD_S later.
+        y.on_note(&note, 30.0);
+        assert_eq!(y.tunnels.len(), 1);
+        y.tick(30.0 + TUNNEL_HOLD_S - 1.0);
+        assert!(!y.tunnel_names().is_empty());
+        y.tick(30.0 + TUNNEL_HOLD_S);
+        assert!(y.tunnel_names().is_empty());
+        assert_eq!(y.locate(&host(77)), None);
     }
 
     #[test]

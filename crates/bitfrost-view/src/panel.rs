@@ -448,6 +448,9 @@ pub struct Panel {
     /// time, pick id, message), kept whatever the scene (rc9): the tree
     /// opens with what was asked instead of an empty panel.
     pub dns_hist: std::collections::VecDeque<(f64, u32, bitfrost_core::DnsSample)>,
+    /// DNS tunnels the Watcher reported, kept like the DNS messages: the
+    /// tree opens with the branch marked.
+    pub tunnels: Vec<crate::yggdrasil::Tunnel>,
     /// Kiosk crossfade: the previous scene's renderer (its last frame is
     /// composited under the new scene) and the wall clock of the switch.
     pub fade_from: Option<(Renderer, f64)>,
@@ -475,6 +478,7 @@ impl Panel {
             camera: CameraGpu::default(),
             wf_bg: Some(Box::default()),
             dns_hist: std::collections::VecDeque::new(),
+            tunnels: Vec::new(),
             fade_from: None,
         };
         p.set_scene(ctx, kind);
@@ -492,6 +496,21 @@ impl Panel {
             h.pop_front();
         }
         h.push_back((now, pid, d.clone()));
+    }
+
+    /// An anomaly note: a DNS tunnel is kept and shown in the tree.
+    pub fn tunnel_note(&mut self, text: &str, now: f64) {
+        let Some(t) = crate::yggdrasil::tunnel_of(text, now) else {
+            return;
+        };
+        self.tunnels.retain(|o| {
+            now - o.seen < crate::yggdrasil::TUNNEL_HOLD_S
+                && (&o.domain, &o.client) != (&t.domain, &t.client)
+        });
+        self.tunnels.push(t);
+        if let SceneImpl::Yggdrasil(y) = &mut self.scene {
+            y.on_note(text, now);
+        }
     }
 
     /// Switch the scene; a new scene starts empty (nothing is replayed),
@@ -530,6 +549,9 @@ impl Panel {
                 let mut y = Yggdrasil::new(ctx, &shared);
                 for (t, pid, d) in &self.dns_hist {
                     y.ingest(d, *pid, *t);
+                }
+                for t in &self.tunnels {
+                    y.add_tunnel(t.clone());
                 }
                 SceneImpl::Yggdrasil(Box::new(y))
             }

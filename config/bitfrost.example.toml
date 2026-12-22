@@ -83,7 +83,9 @@ scheme = "ambient"
 # set here is trusted from the start. All keys are optional.
 [watch]
 # Detectors to switch off: port-scan, new-device, arp-spoof, rogue-dhcp,
-# rogue-ra, llmnr-poison, mac-flood, syn-flood, rst-storm, foreign-dns
+# rogue-ra, llmnr-poison, mac-flood, syn-flood, rst-storm, foreign-dns,
+# dns-tunnel, cleartext-login (also in Settings -> Detectors, whose saved
+# choice wins over this list)
 disable = []
 learn_seconds = 120
 # Devices that never count as new (aa:bb:cc:dd:ee:ff or aa-bb-...).
@@ -105,6 +107,15 @@ syn_flood_rate = 200       # half-open SYNs per second and target
 rst_storm_rate = 200       # RSTs per second and target
 flood_factor = 10.0        # rates must also be this many times the baseline
 llmnr_names = 3            # names one host may answer per minute
+# DNS tunnels (plain DNS only, not DoH / DoT): two of the four signals, per
+# client and domain in two minutes. At least three signals must agree.
+dns_tunnel_names = 40      # different names
+dns_tunnel_bytes = 16384   # bytes carried in names and answers
+# Services that send encoded data in DNS by design (antivirus, file hash and
+# hashed mail address lookups). This list replaces the built-in one, which is
+# the same; a domain covers everything under it.
+dns_tunnel_ignore = ["sophosxl.net", "avqs.mcafee.com", "avts.mcafee.com",
+  "e5.sk", "hash.cymru.com", "dq.spamhaus.net", "ebl.msbl.org"]
 
 # Returns: a known device (learned, remembered or in known_macs) that sends
 # again after a long silence gives an orange notice, e.g. "Phone is back

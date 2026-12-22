@@ -306,6 +306,7 @@ proptest! {
                 from_client: client,
                 out: !client,
                 dir_pkts: i as u32 + 1,
+                opened: true,
                 remote_ip: [10; 16],
                 v6: i % 2 == 0,
             };

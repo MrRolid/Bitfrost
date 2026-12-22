@@ -23,6 +23,9 @@ use crate::visual::VisualClass;
 
 /// Payload packets per direction inspected for an L7 verdict (SPEC: ~4).
 pub const L7_TRIES: u8 = 4;
+/// A packet that carries a login counts as this many bytes, whatever its
+/// real length: that would tell the length of the password.
+pub const LOGIN_LEN: u16 = 64;
 /// Bytes of payload used for the entropy sample (SPEC 2.3: up to 256 B).
 pub const SAMPLE_BYTES: usize = 256;
 /// After the first RTT sample a flow record carries new RTT statistics at
@@ -274,7 +277,11 @@ impl Classifier {
                     });
                 }
             }
-            L3::Ipv4 | L3::Ipv6 => self.ip(&p, &mut ev, out),
+            L3::Ipv4 | L3::Ipv6 => {
+                // First of all: may this packet's bytes be shown?
+                let seen = self.watch.inspect_login(&p, ts_ns);
+                self.ip(&p, seen, &mut ev, out);
+            }
         }
         // Anomaly detectors: the only source of anomalies (SCENES 0.1).
         // A source address reached through a router is not its MAC's
@@ -343,7 +350,16 @@ impl Classifier {
         });
     }
 
-    fn ip<O: Output + ?Sized>(&mut self, p: &Packet<'_>, ev: &mut Event, out_: &mut O) {
+    fn ip<O: Output + ?Sized>(
+        &mut self,
+        p: &Packet<'_>,
+        seen: crate::watch::login::Seen,
+        ev: &mut Event,
+        out_: &mut O,
+    ) {
+        if seen.secret || seen.login.is_some() {
+            ev.len = LOGIN_LEN;
+        }
         let Some((key, fwd)) = FlowKey::from_packet(p) else {
             return;
         };
@@ -477,7 +493,13 @@ impl Classifier {
             }
             if !p.payload.is_empty() && flow.l7_tries[d] < L7_TRIES {
                 flow.l7_tries[d] += 1;
-                if let Some((proto, s)) = l7detect::detect(p) {
+                // What a user types must not look like a signature.
+                let seen_p = if seen.secret && flow.l7 != l7::HTTP {
+                    Packet { payload: &[], ..*p }
+                } else {
+                    *p
+                };
+                if let Some((proto, s)) = l7detect::detect(&seen_p) {
                     if s == Strength::Signature {
                         flow.l7 = proto;
                         flow.l7_final = true;
@@ -492,7 +514,9 @@ impl Classifier {
         }
         ev.l7 = flow.l7;
         ev.flow_id = flow.id;
-        copy_sample(ev, p.payload);
+        if !seen.redact {
+            copy_sample(ev, p.payload);
+        }
 
         // L7 parsers (M2).
         let local_is_lo = flow.local != LocalSide::Hi;
@@ -501,7 +525,11 @@ impl Classifier {
         if p.payload_len > 0 {
             flow.payload_pkts[d] = flow.payload_pkts[d].saturating_add(1);
         }
-        if !flow.deep_done && !p.payload.is_empty() && matches!(p.l4, L4::Tcp | L4::Udp) {
+        if !flow.deep_done
+            && !p.payload.is_empty()
+            && !seen.secret
+            && matches!(p.l4, L4::Tcp | L4::Udp)
+        {
             self.stats.l7_inspected += 1;
             let ctx = l7engine::Ctx {
                 ts_ns: ev.ts_ns,
@@ -516,6 +544,7 @@ impl Classifier {
                 from_client: fwd == flow.lo_initiated,
                 out,
                 dir_pkts: flow.payload_pkts[d] as u32,
+                opened: flow.tcp_flags_seen & tcpflag::SYN != 0,
                 remote_ip,
                 v6,
             };
@@ -585,13 +614,18 @@ impl Classifier {
 
         // Payload class.
         let total = flow.pkts[0] + flow.pkts[1];
-        let (cls, ent) = payload_class(
-            flow,
-            p,
-            total,
-            sample_every,
-            &mut self.stats.entropy_samples,
-        );
+        let (cls, ent) = if seen.redact {
+            // Nothing is computed from bytes that may hold a login.
+            (class::PLAIN_TEXT, 140)
+        } else {
+            payload_class(
+                flow,
+                p,
+                total,
+                sample_every,
+                &mut self.stats.entropy_samples,
+            )
+        };
         ev.class = cls;
         ev.entropy = ent;
         if ev.kind == kind::ICMP && ev.class == class::UNKNOWN {
@@ -602,7 +636,7 @@ impl Classifier {
         if !p.payload.is_empty() {
             out_.payload_seen();
             flow.payload_seq = flow.payload_seq.wrapping_add(1).max(1);
-            if PayloadSample::due(flow.payload_seq) {
+            if PayloadSample::due(flow.payload_seq) && !seen.redact {
                 out_.payload(PayloadSample::new(
                     ev.ts_ns,
                     flow.id,

@@ -189,7 +189,34 @@ end of the flow.
 | syn-flood | half-open SYNs per second to one target above `max(syn_flood_rate, flood_factor × baseline)` | alert | the probes of a port scan |
 | rst-storm | RSTs per second to one target above `max(rst_storm_rate, flood_factor × baseline)` | warning | |
 | foreign-dns | DNS queries to a resolver neither configured nor learned (the known DHCP server's DNS option, the known router's RDNSS, every resolver used while learning, or the first one seen when none is known); one incident per device | info | |
+| dns-tunnel | one client's plain DNS questions under one registered domain in a sliding 120 s window show at least three of four signals: ≥ `dns_tunnel_names` (40) different names; ≥ 50 % of the names with an encoded-looking label (≥ 24 characters, entropy ≥ 3.2 bits, ≥ 2 digits); ≥ 30 % TXT / NULL / CNAME questions; ≥ `dns_tunnel_bytes` (16384) carried in names and answers. One signal, or two, never trigger. One incident per client and domain | warning | reverse DNS, DNS-SD (`_tcp`, `_udp`), mDNS; domains in `dns_tunnel_ignore`; CDN and cloud names, DNSBL, mail policy records, tracking subdomains (too few signals); a resolver that forwards the client's questions |
+| cleartext-login | a password sent without encryption: HTTP `Authorization: Basic` (any TCP port), FTP `PASS`, POP3 `PASS` / `AUTH PLAIN` / `AUTH LOGIN`, IMAP `LOGIN` / `AUTHENTICATE PLAIN` / `LOGIN`, SMTP `AUTH PLAIN` / `LOGIN` (ports 21, 110, 143, 25, 587), an answer to a Telnet password prompt (23). One incident per client, server and protocol, then a counter | warning | anything after STARTTLS / AUTH TLS (TLS records from the client), challenge-response logins, anonymous FTP, a host talking to itself |
 | return | a known device (learned, remembered or in `known_macs`) sends again after no packet from its MAC for longer than `[watch.return] absent_after` (2 h); optionally only the MACs or names in `watch`; on by default (`enabled`) | notice | absences shorter than `absent_after`; devices never seen before (new-device) |
+
+**Privacy of logins (binding).** The password is never stored, logged, shown,
+hashed or measured, not even its length; the user name is not kept either. The
+parser compares the bytes in place with the protocols' keywords and notes only
+that a secret was present. The evidence is protocol, client, server and port.
+A packet with a login or a part of one gives no payload sample, no strings
+from it, a fixed entropy, and counts as 64 bytes whatever its length (so the
+byte counters are slightly off for such packets). `user:password@` is cut from
+URLs. A password typed over Telnet is one packet per key; the packets are
+shown as packets. Tests run every login fixture with a marker user name and
+password and search events, evidence, flow records, the log, text and JSON
+output, everything the window draws and the known-devices file for any
+5-character piece of them, plain or Base64.
+
+**DNS tunnels** are judged in plain DNS only (UDP and TCP port 53): DoH and
+DoT are encrypted and not covered. The wording is "looks like a DNS tunnel",
+never "is". `dns_tunnel_ignore` replaces the built-in list of services that
+send encoded data in DNS by design: `sophosxl.net`, `avqs.mcafee.com`,
+`avts.mcafee.com`, `e5.sk` (ESET), `hash.cymru.com` (file hash lookups),
+`dq.spamhaus.net`, `ebl.msbl.org` (hashed mail addresses). The registered
+domain is estimated without the public suffix list: two labels, three under
+short country suffixes such as `co.uk`.
+
+Every detector can be switched on and off while a source runs (Settings →
+Detectors; `[watch] disable`).
 
 Evidence per anomaly: detector, severity, the matched rule in plain words,
 IPs and MACs (with the OUI vendor), first and last time, packets and
@@ -212,7 +239,7 @@ Names replace or accompany the vendor in labels, cards, the anomaly box, the
 event log and `bitfrost watch`; they are local-name spans, so promo fakes
 them and stealth hides them.
 
-Not yet: DNS tunnelling, deauth flood on WiFi (needs monitor mode),
+Not yet: deauth flood on WiFi (needs monitor mode),
 ransomware pattern on disks (many high-entropy writes from one process).
 
 ---
@@ -383,7 +410,9 @@ challenge-response), optionally TLS via rustls. No SSH keys.
 
 - Linux: AF_PACKET with TPACKET_V3 mmap ring (zero-copy, blocks), optionally
   PACKET_FANOUT for multiple threads. Default snaplen 512 B (enough for headers,
-  signatures and the entropy sample). Flows marked for reconstruction (plaintext
+  signatures and the entropy sample), 4096 B for the few packets that carry names or
+  credentials further back (`bitfrost_core::snap`: ClientHello, HTTP heads including the
+  WebDAV and REST methods, DNS over UDP; command lines of FTP, mail and Telnet fit in 512 B). Flows marked for reconstruction (plaintext
   HTTP with an image) – a second socket with full snaplen and a BPF filter for those only.
 - Portable fallback and Windows: the `pcap` crate (libpcap / Npcap), immediate
   mode, large buffer.

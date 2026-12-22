@@ -17,6 +17,12 @@ text **changed** (the translations were updated by machine as well).
 | ja | none |
 | zh-CN | none |
 
+## v0.12.0-rc1
+
+Added (17): `legend-yg-tunnel-body`, `legend-yg-tunnel-title`, `menu-detectors`, `menu-detectors-hint`, `w-looks-like-dns-tunnel`, `w-password-unencrypted`, `watch-det-cleartext-login`, `watch-field-bytes`, `watch-field-client`, `watch-field-data-questions`, `watch-field-domain`, `watch-field-encoded-names`, `watch-field-unique-names`, `watch-rule-cleartext-login`, `watch-rule-dns-tunnel`, `yg-tunnel`, `yg-tunnel-client`.
+
+Changed (2): `legend-topo-alert-body`, `watch-det-dns-tunnel`.
+
 ## v0.11.0-rc2
 
 Added (30): `audio-quiet`, `kiosk-cam-anomaly`, `kiosk-cam-busiest`, `kiosk-cam-new-device`, `kiosk-cam-overview`, `kiosk-quiet`, `legend-burnin-body`, `legend-burnin-title`, `legend-kiosk-camera-body`, `legend-kiosk-camera-title`, `legend-quiet-body`, `legend-quiet-title`, `menu-kiosk`, `menu-kiosk-brightness`, `menu-kiosk-brightness-hint`, `menu-kiosk-camera`, `menu-kiosk-camera-hint`, `menu-kiosk-dwell`, `menu-kiosk-dwell-hint`, `menu-kiosk-hint`, `menu-kiosk-hold`, `menu-kiosk-hold-hint`, `menu-kiosk-in`, `menu-kiosk-out`, `menu-kiosk-quiet-from`, `menu-kiosk-quiet-hint`, `menu-kiosk-quiet-until`, `menu-kiosk-scene`, `menu-kiosk-scene-hint`, `menu-kiosk-seconds`.

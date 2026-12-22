@@ -60,7 +60,9 @@ use Why::{Anomaly, Rotation};
 /// The office demo raises an anomaly every 10–20 s: port scans keep coming
 /// back to the planetarium, the LAN anomalies to the topology map. Each
 /// holds its scene 60 s; one for the scene already shown only relabels it,
-/// so the two take turns and the playlist waits.
+/// so the two take turns and the playlist waits. The DNS tunnel (found at
+/// 72 s, again at 312 s) takes its turn on the DNS tree; the unencrypted
+/// login at 75 s finds the topology map already on screen.
 #[test]
 fn office_demo_first_ten_minutes() {
     assert_eq!(
@@ -68,14 +70,14 @@ fn office_demo_first_ten_minutes() {
         [
             (9, Planetarium, Anomaly(Detector::PortScan)),
             (69, Topology, Anomaly(Detector::LlmnrPoison)),
-            (129, Planetarium, Anomaly(Detector::PortScan)),
+            (129, Yggdrasil, Anomaly(Detector::DnsTunnel)),
             (189, Topology, Anomaly(Detector::ArpSpoof)),
             (249, Planetarium, Anomaly(Detector::PortScan)),
             (309, Topology, Anomaly(Detector::ArpSpoof)),
-            (369, Planetarium, Anomaly(Detector::PortScan)),
-            (429, Topology, Anomaly(Detector::LlmnrPoison)),
-            (489, Planetarium, Anomaly(Detector::PortScan)),
-            (549, Topology, Anomaly(Detector::NewDevice)),
+            (369, Yggdrasil, Anomaly(Detector::DnsTunnel)),
+            (429, Planetarium, Anomaly(Detector::PortScan)),
+            (489, Topology, Anomaly(Detector::NewDevice)),
+            (549, Planetarium, Anomaly(Detector::PortScan)),
         ]
     );
 }
@@ -208,7 +210,10 @@ fn camera_sequence(profile: DemoProfile, seconds: u64) -> Vec<(u64, Follow, Stri
 /// (known by its MAC) – each for ANOMALY_FOLLOW_S. Where a gap leaves room,
 /// the busiest flow of the last seconds (a large download, then an
 /// intranet transfer) is followed. A port scan from the same scanner
-/// during its own hold changes nothing (189–209 s).
+/// during its own hold changes nothing (189–209 s). The DNS tunnel (72 s)
+/// and the unencrypted login (75 s) come while the LLMNR responder is held,
+/// and a newer anomaly (the new device at 83 s) is next when it ends: the
+/// two of v0.12 change nothing here.
 #[test]
 fn office_demo_camera_first_five_minutes() {
     let seq = camera_sequence(DemoProfile::Office, 300);

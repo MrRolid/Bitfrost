@@ -231,7 +231,7 @@ fn summary(
     json: bool,
 ) -> String {
     let mut rows = Vec::new();
-    for d in Detector::ALL.iter().filter(|d| d.enabled()) {
+    for d in Detector::ALL.iter() {
         let (mut inc, mut occ, mut pk) = (0u64, 0u64, 0u64);
         for s in seen.values().filter(|s| s.det == *d) {
             inc += 1;

@@ -27,6 +27,21 @@ fn expected() -> Vec<(&'static str, Vec<u8>)> {
         ),
         ("two-ifaces.pcapng", fixtures::pcapng_two_ifaces(2)),
         ("cooked-sll2.pcap", fixtures::sll2_pcap(3)),
+        (
+            "cleartext-logins.pcap",
+            fixtures::pcap_bytes(&fixtures::cleartext_logins(
+                fixtures::LOGIN_USER,
+                fixtures::LOGIN_PASS,
+            )),
+        ),
+        (
+            "dns-tunnel.pcap",
+            fixtures::pcap_bytes(&fixtures::dns_cases(true)),
+        ),
+        (
+            "dns-lookalikes.pcap",
+            fixtures::pcap_bytes(&fixtures::dns_cases(false)),
+        ),
     ]
 }
 
@@ -141,13 +156,19 @@ fn office_pcap_covers_every_network_class() {
     // No disk classes from a network capture.
     assert!(!s.by_class.contains_key(&VisualClass::DiskRead));
     // The capture holds port scans (120 ports from one LAN host): the
-    // detector marks their probes – bare SYNs – and nothing else.
+    // detector marks their probes – bare SYNs. Its FTP sessions log in with
+    // a password: those packets are marked too, and nothing else.
     assert!(s.by_class.contains_key(&VisualClass::Anomaly));
+    let mut logins = 0;
     for e in s
         .events
         .iter()
         .filter(|e| e.has(bitfrost_core::flags::ANOMALY))
     {
+        if (e.l7, e.dst_port) == (l7::FTP, 21) {
+            logins += 1;
+            continue;
+        }
         assert!(
             e.kind == bitfrost_core::kind::TCP
                 && e.has(bitfrost_core::flags::SYN)
@@ -155,6 +176,7 @@ fn office_pcap_covers_every_network_class() {
             "{e:?}"
         );
     }
+    assert_eq!(logins, 2, "the logins of its two FTP sessions");
     assert!(
         s.strings.iter().any(|x| x.starts_with("ANOM port-scan")),
         "no scan alert"

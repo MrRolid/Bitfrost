@@ -38,6 +38,8 @@ pub struct Config {
     pub kiosk: KioskConfig,
     /// `settings.toml` had a `[kiosk]` (saved from the Kiosk page).
     pub kiosk_set: bool,
+    /// `settings.toml` had a detector list (saved from the Detectors page).
+    pub detectors_set: bool,
 }
 
 /// `[view] quality` / `--quality`: automatic or a fixed preset.
@@ -83,6 +85,9 @@ pub struct MenuSettings {
     pub profile: Option<bitfrost_probe::synth::DemoProfile>,
     /// `[kiosk]` as saved from the Kiosk page (only once changed there).
     pub kiosk: Option<toml::Table>,
+    /// `[watch] disable` as saved from the Detectors page (only once
+    /// changed there).
+    pub detectors_off: Option<Vec<Detector>>,
 }
 
 /// Read `settings.toml`; a bad value is skipped with a warning (the file
@@ -104,6 +109,18 @@ pub fn parse_settings(text: &str) -> MenuSettings {
             match parse_kiosk(&t) {
                 Ok(_) => s.kiosk = Some(t),
                 Err(e) => log::warn!("settings.toml: ignored [kiosk]: {e:#}"),
+            }
+            continue;
+        }
+        if k == "watch" {
+            let list = v.get("disable").and_then(|l| l.as_array()).map(|l| {
+                l.iter()
+                    .filter_map(|x| x.as_str().and_then(Detector::from_key))
+                    .collect::<Vec<_>>()
+            });
+            match list {
+                Some(l) => s.detectors_off = Some(l),
+                None => log::warn!("settings.toml: ignored [watch]"),
             }
             continue;
         }
@@ -172,11 +189,21 @@ pub fn format_settings(s: &bitfrost_view::menu::UiSettings) -> String {
     } else {
         String::new()
     };
+    let watch = if s.detectors_set {
+        let list: Vec<String> = s
+            .detectors_off
+            .iter()
+            .map(|d| format!("\"{}\"", d.key()))
+            .collect();
+        format!("\n[watch]\ndisable = [{}]\n", list.join(", "))
+    } else {
+        String::new()
+    };
     format!(
         "# Saved by the Bitfrost launcher menu (Settings). Overrides bitfrost.toml;\n\
          # command-line options override both. Delete the file to go back.\n\
          {language}privacy = \"{}\"\nsound_scheme = \"{}\"\nvolume = {:.1}\n\
-         quality = \"{}\"\nlayout = \"{}\"\nstart = \"{}\"\ndemo_profile = \"{}\"\n{kiosk}",
+         quality = \"{}\"\nlayout = \"{}\"\nstart = \"{}\"\ndemo_profile = \"{}\"\n{kiosk}{watch}",
         s.privacy.id(),
         s.scheme.id(),
         s.volume,
@@ -243,6 +270,11 @@ impl Config {
         if s.profile.is_some() {
             self.profile = s.profile;
         }
+        if let Some(off) = &s.detectors_off {
+            self.watch.disabled = off.clone();
+            self.watch.ret.enabled = !off.contains(&Detector::Return);
+            self.detectors_set = true;
+        }
         if let Some(t) = &s.kiosk {
             // Checked when read; a key it does not name keeps the config's.
             if let Ok(k) = parse_kiosk_over(t, self.kiosk.clone()) {
@@ -250,6 +282,16 @@ impl Config {
                 self.kiosk_set = true;
             }
         }
+    }
+
+    /// The detectors that are off (`[watch] disable`, `[watch.return]
+    /// enabled`, the Detectors page).
+    pub fn detectors_off(&self) -> Vec<Detector> {
+        let mut off = self.watch.disabled.clone();
+        if !self.watch.ret.enabled && !off.contains(&Detector::Return) {
+            off.push(Detector::Return);
+        }
+        off
     }
 
     /// Put the `[devices]` names into the process-wide name table.
@@ -704,7 +746,6 @@ fn parse_watch(root: &toml::Table) -> Result<WatchConfig> {
                     let det = Detector::from_key(&d).with_context(|| {
                         let known: Vec<_> = Detector::ALL
                             .iter()
-                            .filter(|d| d.enabled())
                             .map(|d| d.key())
                             .collect();
                         format!(
@@ -765,6 +806,15 @@ fn parse_watch(root: &toml::Table) -> Result<WatchConfig> {
             "syn_flood_rate" => w.syn_flood_rate = number(k, v, 1.0, 1e7)? as u32,
             "rst_storm_rate" => w.rst_storm_rate = number(k, v, 1.0, 1e7)? as u32,
             "flood_factor" => w.flood_factor = number(k, v, 1.0, 1000.0)? as f32,
+            "dns_tunnel_names" => w.tunnel_names = number(k, v, 20.0, 256.0)? as u32,
+            "dns_tunnel_bytes" => w.tunnel_bytes = number(k, v, 1024.0, 1e9)? as u64,
+            "dns_tunnel_ignore" => {
+                w.tunnel_ignore = strings(k, v)?
+                    .iter()
+                    .map(|s| s.trim().trim_matches('.').to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
             "llmnr_names" => w.llmnr_names = number(k, v, 1.0, 64.0)? as usize,
             other => log::warn!("config: unknown key watch.{other} – ignored"),
         }
@@ -828,6 +878,8 @@ mod settings_tests {
         let mut ui = bitfrost_view::menu::UiSettings {
             kiosk: KioskConfig::default(),
             kiosk_set: false,
+            detectors_off: Vec::new(),
+            detectors_set: false,
             lang: Lang::Cs,
             lang_set: true,
             privacy: Privacy::Stealth,
@@ -897,6 +949,19 @@ mod settings_tests {
         let mut c = Config::default();
         c.apply_settings(&parse_settings(&format_settings(&ui)));
         assert_eq!(c.kiosk, ui.kiosk);
+        // Detectors: written only once changed on their page, then the page
+        // has the last word over the config (also over [watch.return]).
+        assert_eq!(s.detectors_off, None);
+        ui.detectors_set = true;
+        ui.detectors_off = vec![Detector::DnsTunnel, Detector::PortScan];
+        let s = parse_settings(&format_settings(&ui));
+        assert_eq!(s.detectors_off, Some(ui.detectors_off.clone()));
+        let mut c =
+            parse("[watch]\ndisable = [\"syn-flood\"]\n[watch.return]\nenabled = false\n").unwrap();
+        assert_eq!(c.detectors_off(), [Detector::SynFlood, Detector::Return]);
+        c.apply_settings(&s);
+        assert!(c.detectors_set);
+        assert_eq!(c.detectors_off(), ui.detectors_off);
         // A damaged [kiosk] in settings.toml is ignored, the rest is kept.
         let s = parse_settings("start = \"kiosk\"\n[kiosk]\nquiet_hours = \"late\"\n");
         assert_eq!(s.kiosk, None);

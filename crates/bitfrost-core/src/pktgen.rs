@@ -331,6 +331,8 @@ pub enum DnsRr<'a> {
     Aaaa(&'a str, [u8; 16], u32),
     Cname(&'a str, &'a str, u32),
     Ptr(&'a str, &'a str, u32),
+    /// Any other type with its data as is.
+    Raw(&'a str, u16, &'a [u8], u32),
 }
 
 /// DNS response with any response code and answer records (owner names
@@ -352,6 +354,7 @@ pub fn dns_answer(id: u16, name: &str, qtype: u16, rcode: u8, rrs: &[DnsRr<'_>])
             DnsRr::Aaaa(o, a, t) => (o, 28, t, a.to_vec()),
             DnsRr::Cname(o, n, t) => (o, 5, t, dns_name_bytes(n)),
             DnsRr::Ptr(o, n, t) => (o, 12, t, dns_name_bytes(n)),
+            DnsRr::Raw(o, ty, d, t) => (o, ty, t, d.to_vec()),
         };
         dns_name(&mut v, owner);
         v.extend_from_slice(&ty.to_be_bytes());

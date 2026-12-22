@@ -7,6 +7,7 @@ use std::cell::Cell;
 use bitfrost_core::parse::{self, linktype, tcpflag};
 use bitfrost_core::pktgen::{self, Eth, Ip, Proto};
 use bitfrost_core::watch::{Watch, WatchConfig};
+use bitfrost_core::watchgen;
 
 struct Counting;
 
@@ -136,4 +137,38 @@ fn no_allocation_per_packet() {
         0,
         "benign traffic raised anomalies"
     );
+}
+
+/// Unencrypted logins and DNS tunnels: only a packet that gives a note (a
+/// new alert, or its update every few seconds) allocates.
+#[test]
+fn logins_and_tunnels_allocate_only_their_notes() {
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    for c in watchgen::logins("demo-user", "not-a-real-password") {
+        frames.extend(c.frames.into_iter().map(|f| f.1));
+    }
+    for c in watchgen::dns() {
+        frames.extend(c.frames.into_iter().map(|f| f.1));
+    }
+    let mut w = Watch::new(WatchConfig {
+        learn_ns: 5 * S,
+        ..WatchConfig::default()
+    });
+    let (mut ts, mut notes, mut quiet) = (0, 0u64, 0u64);
+    for _ in 0..6 {
+        for f in &frames {
+            let p = parse::parse(linktype::ETHERNET, f, f.len() as u32).unwrap();
+            ALLOCS.with(|a| a.set(0));
+            COUNT.with(|c| c.set(true));
+            w.check(&p, ts);
+            COUNT.with(|c| c.set(false));
+            let n = ALLOCS.with(|a| a.get());
+            let got = w.drain_notes().count() as u64;
+            assert!(n == 0 || got > 0, "{n} allocations without a note");
+            notes += got;
+            quiet += u64::from(got == 0);
+            ts += 1_000_000;
+        }
+    }
+    assert!(notes > 20 && quiet > 10_000, "{notes} notes, {quiet} quiet");
 }

@@ -999,6 +999,7 @@ fn launcher_menu_fits_every_page_size_and_language() {
         Page::Replay,
         Page::Settings,
         Page::Kiosk,
+        Page::Detectors,
         Page::Devices,
         Page::About,
     ];
