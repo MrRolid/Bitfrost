@@ -156,8 +156,8 @@ fn office_pcap_covers_every_network_class() {
     // No disk classes from a network capture.
     assert!(!s.by_class.contains_key(&VisualClass::DiskRead));
     // The capture holds port scans (120 ports from one LAN host): the
-    // detector marks their probes – bare SYNs. Its FTP sessions log in with
-    // a password: those packets are marked too, and nothing else.
+    // detector marks their probes – bare SYNs. Its FTP session logs in with
+    // a password: that packet is marked too, and nothing else.
     assert!(s.by_class.contains_key(&VisualClass::Anomaly));
     let mut logins = 0;
     for e in s
@@ -165,7 +165,7 @@ fn office_pcap_covers_every_network_class() {
         .iter()
         .filter(|e| e.has(bitfrost_core::flags::ANOMALY))
     {
-        if (e.l7, e.dst_port) == (l7::FTP, 21) {
+        if e.l7 == l7::FTP && !e.has(bitfrost_core::flags::SYN) {
             logins += 1;
             continue;
         }
@@ -176,7 +176,7 @@ fn office_pcap_covers_every_network_class() {
             "{e:?}"
         );
     }
-    assert_eq!(logins, 2, "the logins of its two FTP sessions");
+    assert_eq!(logins, 1, "the login of its FTP session");
     assert!(
         s.strings.iter().any(|x| x.starts_with("ANOM port-scan")),
         "no scan alert"

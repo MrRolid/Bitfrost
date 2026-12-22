@@ -80,10 +80,30 @@ fn given_out(r: &Run) -> Vec<(&'static str, Vec<u8>)> {
         v.push(("event sample", e.sample.to_vec()));
         v.push(("event", format!("{e:?}").into()));
     }
-    // Consecutive samples of a flow together.
+    // One key per packet (Telnet): what each side sent, joined without the
+    // padding of the samples, both sides apart and in order.
+    let mut ports: Vec<Option<u16>> = r.events.iter().map(|e| Some(e.src_port)).collect();
+    ports.push(None);
+    ports.sort();
+    ports.dedup();
+    for port in ports {
+        v.push((
+            "event samples, joined",
+            r.events
+                .iter()
+                .filter(|e| port.is_none_or(|p| p == e.src_port))
+                .flat_map(|e| e.sample)
+                .filter(|&b| b != 0)
+                .collect(),
+        ));
+    }
     v.push((
-        "event samples",
-        r.events.iter().flat_map(|e| e.sample).collect(),
+        "payload samples, joined",
+        r.out
+            .payloads
+            .iter()
+            .flat_map(|p| p.data[..p.len as usize].to_vec())
+            .collect(),
     ));
     for s in &r.out.strings {
         v.push(("string", s.text.clone().into()));
@@ -151,8 +171,8 @@ fn no_piece_of_a_login_leaves_the_parser() {
 
 /// Two passwords of different length: everything given out is the same.
 /// Except a password typed over Telnet: each key is a packet of its own,
-/// and packets are shown as packets (nothing says that they are keys of a
-/// password).
+/// and packets are shown as packets. Nothing says that they are keys of a
+/// password: the marked packets and the note are the same.
 #[test]
 fn the_length_of_a_password_does_not_show() {
     let short = watchgen::logins(USER, "qXz7VbK9w");
@@ -177,4 +197,29 @@ fn the_length_of_a_password_does_not_show() {
         }
     }
     assert!(differ.is_empty(), "{differ:?}");
+}
+
+#[test]
+fn a_typed_password_marks_the_same_packets_at_any_length() {
+    let seen = |pass: &str| {
+        let cases = watchgen::logins(USER, pass);
+        let c = cases.iter().find(|c| c.name == "telnet-typed").unwrap();
+        let r = run(&c.frames, true);
+        let marked = r
+            .events
+            .iter()
+            .filter(|e| e.has(bitfrost_core::flags::ANOMALY))
+            .count();
+        let notes: Vec<(bool, u64, u32)> = r
+            .out
+            .strings
+            .iter()
+            .filter(|s| s.kind == StrKind::Anomaly)
+            .map(|s| watch::decode(&s.text).unwrap())
+            .map(|n| (n.new, n.packets, n.occurrences))
+            .collect();
+        (marked, notes)
+    };
+    assert_eq!(seen("qXz7"), (1, vec![(true, 1, 1)]));
+    assert_eq!(seen("qXz7"), seen("qXz7VbK9wJfM2-and-more"));
 }

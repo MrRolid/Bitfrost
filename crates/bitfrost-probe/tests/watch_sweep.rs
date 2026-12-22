@@ -84,3 +84,35 @@ fn the_home_demo_stays_calm() {
     }
     assert!(got.is_empty(), "{got:?}");
 }
+
+/// `bitfrost watch --replay` reads as fast as it can: with `wait` a reader
+/// that comes late still gets every alert (without it the string ring
+/// overflows and drops them).
+#[test]
+fn a_fast_replay_waits_for_its_reader() {
+    use bitfrost_probe::replay::{ReplayOptions, spawn_replay};
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/pcap/dns-tunnel.pcap");
+    let mut feed = spawn_replay(
+        &p,
+        ReplayOptions {
+            speed: 1e6,
+            wait: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!feed.finished(), "it fits the ring: the test shows nothing");
+    let mut got = Vec::new();
+    loop {
+        let done = feed.finished();
+        while let Some(s) = feed.pop_string() {
+            got.extend(alerts([(s.kind, s.text.as_str())].into_iter()));
+        }
+        if done {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(got.len(), 5, "{got:?}");
+}

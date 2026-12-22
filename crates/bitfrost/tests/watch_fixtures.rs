@@ -78,6 +78,11 @@ fn json_on_the_fixtures() {
         assert!(l.contains("\"evidence\":{\"protocol\":"), "{l}");
     }
     assert!(alerts(&logins, "dns-tunnel").is_empty());
+    // The first case logs in three times: one alert, and the counter, also
+    // when the capture ends right after them.
+    let of_first = |l: &&str| l.contains("\"id\":1,");
+    let last = logins.lines().rfind(of_first).unwrap();
+    assert!(last.contains("\"occurrences\":3"), "{last}");
 
     let (tunnels, _) = watch(&home.0, &capture("dns-tunnel.pcap"), true);
     let want = watchgen::dns().iter().filter(|c| c.want.is_some()).count();

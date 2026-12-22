@@ -1604,6 +1604,14 @@ impl Watch {
         }
     }
 
+    /// The source ended: the last counters of every changed incident.
+    pub fn finish(&mut self) {
+        for inc in self.incidents.iter_mut().filter(|i| i.used && i.dirty) {
+            inc.dirty = false;
+            self.notes.push(inc.note(false));
+        }
+    }
+
     // ------------------------------------------------------------ devices
 
     fn mac_slot(&self, mac: &[u8; 6]) -> Result<usize, Option<usize>> {

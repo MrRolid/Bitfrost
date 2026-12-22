@@ -133,6 +133,11 @@ impl FeedSink {
         self.counters.dns_samples.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Free places for strings (Watcher notes are strings).
+    pub fn string_slots(&self) -> usize {
+        self.strings.slots()
+    }
+
     pub fn counters(&self) -> &Arc<Counters> {
         &self.counters
     }

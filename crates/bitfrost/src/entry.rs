@@ -859,6 +859,7 @@ fn run(cli: Cli) -> Result<()> {
                     path,
                     bitfrost_probe::replay::ReplayOptions {
                         speed: 1e6,
+                        wait: true,
                         watch: cfg.watch.clone(),
                         ..Default::default()
                     },

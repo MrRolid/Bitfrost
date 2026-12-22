@@ -1813,6 +1813,9 @@ traffic and has no address or only a quiet management address. "This host" must 
       `cooked-sll2.pcap` each give one CleartextLogin, a true one: their generated FTP session
       sends `USER` and `PASS`. No DnsTunnel on any. (`two-ifaces.pcapng` also gives an mDNS
       name warning of the older detector, the same as in v0.11.0.)
+- [x] Found by CI (a fast runner): `bitfrost watch --replay` read a file faster than its output
+      loop drained the string ring (1024), and notes were dropped. The replay of `watch` now waits
+      for the reader, and the end of a file gives the last counters (`Classifier::finish`).
 
 ### 6. Real window
 

@@ -296,18 +296,28 @@ impl Classifier {
         if v.mark {
             ev.flags |= flags::ANOMALY;
         }
+        self.notes(ts_ns, ev.flow_id, source_id, out);
+        self.stats.events += 1;
+        Some(ev)
+    }
+
+    fn notes<O: Output + ?Sized>(&mut self, ts_ns: u64, flow_id: u32, source_id: u8, out: &mut O) {
         for n in self.watch.drain_notes() {
             out.string(StringEvent {
                 ts_ns,
-                flow_id: ev.flow_id,
+                flow_id,
                 source_id,
                 kind: StrKind::Anomaly,
                 vclass: VisualClass::Anomaly,
                 text: n.text,
             });
         }
-        self.stats.events += 1;
-        Some(ev)
+    }
+
+    /// The source ended at `ts_ns`: the Watcher's last counters.
+    pub fn finish<O: Output + ?Sized>(&mut self, ts_ns: u64, out: &mut O) {
+        self.watch.finish();
+        self.notes(ts_ns, 0, 0, out);
     }
 
     fn arp<O: Output + ?Sized>(&mut self, p: &Packet<'_>, ev: &mut Event, out_: &mut O) {

@@ -32,6 +32,9 @@ after milestones only.
 - URLs in the ticker never show `user:password@`.
 
 ### Fixed
+- `bitfrost watch --replay` could lose anomalies on a fast machine (the file
+  was read faster than the lines were printed) and the last counters at the
+  end of a file.
 - Payload bytes of a plain login (rain glyphs, the trigram cube) were shown
   like any other text; such packets now carry no payload sample.
 

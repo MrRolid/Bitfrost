@@ -508,12 +508,13 @@ mod tests {
             question(&pktgen::dns_query(1, name, TXT), &[]).map(|q| q.domain.as_str().to_string())
         };
         assert_eq!(of("a.b.Example.COM").as_deref(), Some("example.com"));
-        assert_eq!(of("a.example.co.uk").as_deref(), Some("example.co.uk"));
+        // A country's second level (a made-up country: only the form counts).
+        assert_eq!(of("a.example.co.zz").as_deref(), Some("example.co.zz"));
         assert_eq!(of("a.b.example.test").as_deref(), Some("example.test"));
         // The domain itself, services, reverse lookups, ignored domains.
         for name in [
             "example.com",
-            "example.co.uk",
+            "example.co.zz",
             "_ipp._tcp.example.com",
             "1.2.0.192.in-addr.arpa",
         ] {

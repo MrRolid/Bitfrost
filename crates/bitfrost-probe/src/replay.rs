@@ -25,6 +25,9 @@ pub struct ReplayOptions {
     pub speed: f64,
     /// Start again at the end of the file.
     pub looped: bool,
+    /// Wait for a slow reader instead of dropping strings, so no Watcher
+    /// note of a fast replay is lost (`bitfrost watch`).
+    pub wait: bool,
     pub max_gap_ns: u64,
     /// Watcher settings (`[watch]`).
     pub watch: bitfrost_core::watch::WatchConfig,
@@ -35,6 +38,7 @@ impl Default for ReplayOptions {
         ReplayOptions {
             speed: 1.0,
             looped: false,
+            wait: false,
             max_gap_ns: MAX_GAP_NS,
             watch: Default::default(),
         }
@@ -197,6 +201,7 @@ fn replay_thread(
     c.set_net_shared(net);
     let mut pacer = Pacer::new(opts.speed, opts.max_gap_ns);
     let start = Instant::now();
+    let mut last_ts = 0;
     loop {
         let mut r = PcapReader::open(path)?;
         while let Some(rec) = r.next_record()? {
@@ -215,6 +220,14 @@ fn replay_thread(
                 }
                 std::thread::sleep((due - now).min(Duration::from_millis(20)));
             }
+            // One packet gives a few strings at most.
+            while opts.wait && sink.string_slots() < 64 {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            last_ts = rec.ts_ns;
             feed_record(
                 &mut c,
                 sink,
@@ -231,6 +244,7 @@ fn replay_thread(
             r.packets
         );
         if !opts.looped {
+            c.finish(last_ts, sink);
             return Ok(());
         }
         pacer.restart();
